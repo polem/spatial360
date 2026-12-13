@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
 
 use spatial360_core::{Error, InitialView, Job, Layout, StereoMode, encode, inspect};
 
@@ -93,7 +94,7 @@ fn fuma_input_is_reordered_to_acn_with_w_raised_3_db() {
     let fuma = tones(dir.path(), "fuma.wav", &[200, 400, 800, 1600]); // W X Y Z
     let job = job(dir.path(), fuma, Layout::FuMa1, video(dir.path(), "64x32"));
 
-    encode(&job, |_| {}).unwrap();
+    encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
 
     let out = channel_samples(&job.output, 4);
     assert_eq!(dominant(&out, &[200, 400, 800, 1600]), [200, 800, 1600, 400]); // W Y Z X
@@ -106,7 +107,7 @@ fn second_order_input_keeps_its_first_four_channels_then_the_head_locked_pair() 
     let dir = tempfile::tempdir().unwrap();
     let job = head_locked_top_bottom_job(dir.path());
 
-    encode(&job, |_| {}).unwrap();
+    encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
 
     let out = channel_samples(&job.output, 6);
     assert_eq!(dominant(&out, &[100, 200, 300, 400, 1000, 1100]), [100, 200, 300, 400, 1000, 1100]);
@@ -117,7 +118,7 @@ fn head_locked_top_bottom_job_writes_metadata_ffprobe_understands() {
     let dir = tempfile::tempdir().unwrap();
     let job = head_locked_top_bottom_job(dir.path());
 
-    encode(&job, |_| {}).unwrap();
+    encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
 
     let found = inspect(&job.output).unwrap();
     assert_eq!(found.stereo, Some(StereoMode::TopBottom));
@@ -138,7 +139,7 @@ fn layout_that_does_not_match_the_channel_count_is_rejected() {
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
     let job = job(dir.path(), foa, Layout::AmbiX2, video(dir.path(), "64x32"));
 
-    let Err(Error::Invalid(issues)) = encode(&job, |_| {}) else { panic!("expected an invalid job") };
+    let Err(Error::Invalid(issues)) = encode(&job, &AtomicBool::new(false), |_| {}) else { panic!("expected an invalid job") };
 
     assert_eq!(issues[0].message, "spatial audio has 4 channels, ambiX 2nd order expects 9");
     assert!(!job.output.exists());
@@ -153,7 +154,7 @@ fn output_that_points_at_an_input_is_rejected() {
     std::fs::copy(&job.video, &job.output).unwrap();
     job.video = job.output.clone();
 
-    let Err(Error::Invalid(issues)) = encode(&job, |_| {}) else { panic!("expected an invalid job") };
+    let Err(Error::Invalid(issues)) = encode(&job, &AtomicBool::new(false), |_| {}) else { panic!("expected an invalid job") };
 
     assert_eq!(issues[0].message, "output would overwrite an input");
 }
@@ -164,10 +165,10 @@ fn encoding_the_same_job_twice_gives_identical_files() {
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
     let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "64x32"));
 
-    encode(&job, |_| {}).unwrap();
+    encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
     let first = std::fs::read(&job.output).unwrap();
     job.output = dir.path().join("again.mov");
-    encode(&job, |_| {}).unwrap();
+    encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
 
     assert!(first == std::fs::read(&job.output).unwrap());
 }

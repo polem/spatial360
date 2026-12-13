@@ -61,3 +61,23 @@ pub fn probe(path: &Path) -> Result<Media> {
     }
     Ok(serde_json::from_slice(&out.stdout)?)
 }
+
+fn clock(seconds: f64) -> String {
+    format!("{:02}:{:06.3}", (seconds / 60.0) as u32, seconds % 60.0)
+}
+
+/// One-line summary of a media file, e.g. `4 ch · 48 kHz · 03:12.480`.
+pub fn describe(path: &Path) -> Result<String> {
+    let media = probe(path)?;
+    let mut parts = Vec::new();
+    if let Some(v) = media.video() {
+        parts.extend(v.width.zip(v.height).map(|(w, h)| format!("{w}×{h}")));
+        parts.extend(v.frame_rate().map(|r| format!("{r:.2} fps")));
+        parts.extend(v.duration().map(clock));
+    } else if let Some(a) = media.audio() {
+        parts.extend(a.channels.map(|c| format!("{c} ch")));
+        parts.extend(a.sample_rate().map(|r| format!("{} kHz", r as f64 / 1000.0)));
+        parts.extend(a.duration().map(clock));
+    }
+    Ok(parts.join(" · "))
+}

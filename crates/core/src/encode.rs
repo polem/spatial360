@@ -1,7 +1,8 @@
 use std::fmt;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::isobmff::{Inspection, inject, inspect};
 use crate::layout::Layout;
@@ -73,21 +74,38 @@ impl Job {
     }
 }
 
-pub fn encode(job: &Job, mut on_progress: impl FnMut(Progress)) -> Result<Report> {
-    on_progress(Progress::Probe);
+pub struct Check {
+    pub layout: Option<Layout>,
+    pub issues: Vec<Issue>,
+    duration: Option<f64>,
+}
+
+impl Check {
+    pub fn is_valid(&self) -> bool {
+        self.layout.is_some() && self.issues.iter().all(|i| i.severity != Severity::Error)
+    }
+}
+
+/// Probes and validates the job without writing anything.
+pub fn check(job: &Job) -> Result<Check> {
     let spatial = probe(&job.spatial)?;
     let head_locked = job.head_locked.as_deref().map(probe).transpose()?;
     let video = probe(&job.video)?;
     let layout = job.layout.or_else(|| spatial.audio()?.channels.and_then(Layout::detect));
     let issues = validate(job, layout, &spatial, head_locked.as_ref(), &video);
-    let has_error = issues.iter().any(|i| i.severity == Severity::Error);
-    let (Some(layout), false) = (layout, has_error) else {
-        return Err(Error::Invalid(issues));
+    Ok(Check { layout, issues, duration: video.video().and_then(|v| v.duration()) })
+}
+
+/// Setting `cancel` stops ffmpeg and returns `Error::Cancelled`.
+pub fn encode(job: &Job, cancel: &AtomicBool, mut on_progress: impl FnMut(Progress)) -> Result<Report> {
+    on_progress(Progress::Probe);
+    let check = check(job)?;
+    let (Some(layout), true) = (check.layout, check.is_valid()) else {
+        return Err(Error::Invalid(check.issues));
     };
-    let duration = video.video().and_then(|v| v.duration());
 
     let partial = job.output.with_extension("partial.mov");
-    let result = mux(job.ffmpeg(layout, &partial), duration, &mut on_progress).and_then(|()| {
+    let result = mux(job.ffmpeg(layout, &partial), check.duration, cancel, &mut on_progress).and_then(|()| {
         on_progress(Progress::Inject);
         inject(&partial, job.stereo, job.initial_view, job.head_locked.is_some())?;
         on_progress(Progress::Verify);
@@ -96,7 +114,7 @@ pub fn encode(job: &Job, mut on_progress: impl FnMut(Progress)) -> Result<Report
     match result {
         Ok(inspection) => {
             std::fs::rename(&partial, &job.output)?;
-            Ok(Report { layout, warnings: issues, inspection })
+            Ok(Report { layout, warnings: check.issues, inspection })
         }
         Err(e) => {
             // Best-effort cleanup: the original error is the one worth reporting.
@@ -106,7 +124,7 @@ pub fn encode(job: &Job, mut on_progress: impl FnMut(Progress)) -> Result<Report
     }
 }
 
-fn mux(mut cmd: Command, duration: Option<f64>, on_progress: &mut impl FnMut(Progress)) -> Result<()> {
+fn mux(mut cmd: Command, duration: Option<f64>, cancel: &AtomicBool, on_progress: &mut impl FnMut(Progress)) -> Result<()> {
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -118,7 +136,7 @@ fn mux(mut cmd: Command, duration: Option<f64>, on_progress: &mut impl FnMut(Pro
         stderr.read_to_end(&mut buf).map(|_| buf)
     });
 
-    let read = report_progress(child.stdout.take().unwrap(), duration, on_progress);
+    let read = report_progress(child.stdout.take().unwrap(), duration, cancel, on_progress);
     if read.is_err() {
         child.kill()?;
     }
@@ -131,8 +149,16 @@ fn mux(mut cmd: Command, duration: Option<f64>, on_progress: &mut impl FnMut(Pro
     Ok(())
 }
 
-fn report_progress(stdout: ChildStdout, duration: Option<f64>, on_progress: &mut impl FnMut(Progress)) -> io::Result<()> {
+fn report_progress(
+    stdout: ChildStdout,
+    duration: Option<f64>,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(Progress),
+) -> Result<()> {
     for line in BufReader::new(stdout).lines() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
         let line = line?;
         let elapsed = line.strip_prefix("out_time_us=").and_then(|v| v.parse::<f64>().ok());
         if let (Some(us), Some(total)) = (elapsed, duration.filter(|d| *d > 0.0)) {

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand};
 use spatial360_core::{InitialView, Job, Layout, StereoMode, encode, inspect};
@@ -42,7 +43,7 @@ fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Encode { spatial, layout, head_locked, video, stereo, yaw, pitch, roll, output } => {
             let job = Job { spatial, layout, head_locked, video, stereo, initial_view: InitialView { yaw, pitch, roll }, output };
-            let result = encode(&job, |p| eprint!("\r{p:<12}"));
+            let result = encode(&job, &AtomicBool::new(false), |p| eprint!("\r{p:<12}"));
             eprintln!();
             let report = result?;
             report.warnings.iter().for_each(|w| eprintln!("{w}"));

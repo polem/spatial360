@@ -1,0 +1,13 @@
+[package]
+name = "spatial360-app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+spatial360-core = { path = "../core" }
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+# runtime_shaders: compiles Metal shaders at launch, so building needs no Metal Toolchain.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "runtime_shaders"] }
+gpui-component = "=0.13.0"
+smol = "2"

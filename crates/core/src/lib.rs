@@ -5,7 +5,8 @@ mod probe;
 mod spherical;
 mod validate;
 
-pub use encode::{Job, Progress, Report, encode};
+pub use encode::{Check, Job, Progress, Report, check, encode};
+pub use probe::describe;
 pub use isobmff::{Inspection, inspect};
 pub use layout::Layout;
 pub use spherical::{InitialView, StereoMode};
@@ -27,6 +28,8 @@ pub enum Error {
     Unsupported(String),
     #[error("job is invalid:\n{}", .0.iter().map(|i| format!("  {i}")).collect::<Vec<_>>().join("\n"))]
     Invalid(Vec<Issue>),
+    #[error("cancelled")]
+    Cancelled,
     #[error("output does not carry the expected metadata: {0}")]
     Verify(String),
 }
