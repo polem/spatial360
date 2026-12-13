@@ -1,4 +1,4 @@
-use gpui::App;
+use gpui::*;
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
