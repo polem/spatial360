@@ -145,7 +145,7 @@ fn fuma_wav_target_writes_w_x_y_z_with_w_lowered_3_db() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]); // W Y Z X
     let job = Job {
-        target: Target::FuMa,
+        target: Target::BFormat(Layout::FuMa1),
         spatial: foa,
         layout: Some(Layout::AmbiX1),
         head_locked: None,
@@ -162,6 +162,19 @@ fn fuma_wav_target_writes_w_x_y_z_with_w_lowered_3_db() {
     let w_gain = magnitude(&out[0], 200) / magnitude(&out[1], 1600);
     assert!((w_gain - 0.5f64.sqrt()).abs() < 0.02, "W gain {w_gain}");
     assert!(report.inspection.is_none());
+}
+
+#[test]
+fn audio_only_target_rejects_a_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
+    let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "64x32"));
+    job.target = Target::BFormat(Layout::AmbiX1);
+    job.output = dir.path().join("out.wav");
+
+    let Err(Error::Invalid(issues)) = encode(&job, &AtomicBool::new(false), |_| {}) else { panic!("expected an invalid job") };
+
+    assert_eq!(issues[0].message, "B-format ambiX 1st order (WAV) takes no video or head-locked audio");
 }
 
 #[test]

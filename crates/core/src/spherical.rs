@@ -3,6 +3,7 @@
 use std::str::FromStr;
 
 use crate::isobmff::frame;
+use crate::parse_id;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -41,10 +42,7 @@ impl FromStr for StereoMode {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        STEREO_MODES
-            .into_iter()
-            .find(|m| m.name() == s)
-            .ok_or_else(|| format!("unknown stereo mode {s:?} (mono, top-bottom, left-right)"))
+        parse_id(&STEREO_MODES, StereoMode::name, "video layout", s)
     }
 }
 

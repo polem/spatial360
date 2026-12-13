@@ -1,35 +1,37 @@
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+
+use crate::layout::Layout;
+use crate::parse_id;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     YouTube,
-    AmbiX,
-    FuMa,
+    /// Audio-only first-order B-format WAV.
+    BFormat(Layout),
 }
 
-pub const TARGETS: [Target; 3] = [Target::YouTube, Target::AmbiX, Target::FuMa];
+pub const TARGETS: [Target; 3] = [Target::YouTube, Target::BFormat(Layout::AmbiX1), Target::BFormat(Layout::FuMa1)];
 
 impl Target {
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Target::YouTube => "YouTube Video (ambiX 1st order)",
-            Target::AmbiX => "B-format ambiX 1st order (WAV)",
-            Target::FuMa => "B-format FuMa 1st order (WAV)",
+            Target::YouTube => "YouTube Video (ambiX 1st order)".into(),
+            Target::BFormat(layout) => format!("{} (WAV)", layout.name()),
         }
     }
 
     pub fn id(self) -> &'static str {
         match self {
             Target::YouTube => "yt360-ambix-first",
-            Target::AmbiX => "ambix-first",
-            Target::FuMa => "fuma-first",
+            Target::BFormat(layout) => layout.id(),
         }
     }
 
     pub fn extension(self) -> &'static str {
         match self {
             Target::YouTube => "mov",
-            Target::AmbiX | Target::FuMa => "wav",
+            Target::BFormat(_) => "wav",
         }
     }
 
@@ -38,11 +40,21 @@ impl Target {
         self == Target::YouTube
     }
 
+    /// `<video>_360.mov`, `<spatial>_ambix.wav`, `<spatial>_fuma.wav`.
+    pub fn default_output(self, spatial: &Path, video: Option<&Path>) -> Option<PathBuf> {
+        let (source, suffix) = match self {
+            Target::YouTube => (video?, "360"),
+            Target::BFormat(layout) => (spatial, layout.id().split('-').next()?),
+        };
+        let stem = source.file_stem()?.to_string_lossy();
+        Some(source.with_file_name(format!("{stem}_{suffix}.{}", self.extension())))
+    }
+
     /// ffmpeg `pan` filter turning first-order ambiX into this target's channel layout.
     pub(crate) fn output_pan(self) -> Option<&'static str> {
         match self {
-            Target::YouTube | Target::AmbiX => None,
-            Target::FuMa => Some("pan=4c|c0=0.707107*c0|c1=c3|c2=c1|c3=c2"),
+            Target::YouTube => None,
+            Target::BFormat(layout) => layout.foa_to_self_pan(),
         }
     }
 }
@@ -51,9 +63,6 @@ impl FromStr for Target {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        TARGETS.into_iter().find(|t| t.id() == s).ok_or_else(|| {
-            let ids: Vec<_> = TARGETS.iter().map(|t| t.id()).collect();
-            format!("unknown output format {s:?} ({})", ids.join(", "))
-        })
+        parse_id(&TARGETS, Target::id, "output format", s)
     }
 }

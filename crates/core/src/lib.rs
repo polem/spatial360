@@ -38,6 +38,13 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+fn parse_id<T: Copy>(all: &[T], id: fn(T) -> &'static str, what: &str, s: &str) -> std::result::Result<T, String> {
+    all.iter().copied().find(|v| id(*v) == s).ok_or_else(|| {
+        let ids: Vec<_> = all.iter().map(|v| id(*v)).collect();
+        format!("unknown {what} {s:?} ({})", ids.join(", "))
+    })
+}
+
 fn tool_error(tool: &'static str, stderr: &[u8]) -> Error {
     Error::Tool { tool, stderr: String::from_utf8_lossy(stderr).trim().to_owned() }
 }

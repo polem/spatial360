@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
+use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use spatial360_core::{InitialView, Job, Layout, StereoMode, Target, encode, inspect};
 
@@ -36,8 +37,9 @@ enum Command {
         pitch: f64,
         #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
         roll: f64,
+        /// Named after the inputs when omitted (<video>_360.mov, <spatial>_ambix.wav…)
         #[arg(short, long)]
-        output: PathBuf,
+        output: Option<PathBuf>,
     },
     /// Print the spherical metadata found in a MOV/MP4
     Inspect { file: PathBuf },
@@ -46,6 +48,9 @@ enum Command {
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Encode { output_format, spatial, spatial_format, headlocked, video, video_layout, yaw, pitch, roll, output } => {
+            let output = output
+                .or_else(|| output_format.default_output(&spatial, video.as_deref()))
+                .context("--output is required without --video")?;
             let job = Job {
                 target: output_format,
                 spatial,

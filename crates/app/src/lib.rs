@@ -63,8 +63,8 @@ pub struct EncoderWindow {
     _subscriptions: Vec<Subscription>,
 }
 
-fn choice(names: impl IntoIterator<Item = &'static str>, window: &mut Window, cx: &mut App) -> Choice {
-    let names = names.into_iter().map(SharedString::from).collect();
+fn choice(names: impl IntoIterator<Item = impl Into<SharedString>>, window: &mut Window, cx: &mut App) -> Choice {
+    let names = names.into_iter().map(Into::into).collect();
     cx.new(|cx| SelectState::new(names, Some(IndexPath::new(0)), window, cx))
 }
 
@@ -165,7 +165,7 @@ impl EncoderWindow {
     }
 
     pub fn select_target(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
-        let index = TARGETS.iter().position(|t| *t == target).unwrap_or_default();
+        let index = TARGETS.iter().position(|t| *t == target).expect("every target is listed");
         self.target.update(cx, |state, cx| state.set_selected_index(Some(IndexPath::new(index)), window, cx));
         self.recheck(cx);
     }
@@ -177,15 +177,15 @@ impl EncoderWindow {
     fn output(&self, cx: &App) -> Option<PathBuf> {
         let target = self.selected_target(cx);
         if let Some(chosen) = &self.chosen_output {
-            return Some(chosen.with_extension(target.extension()));
+            let has_target_extension = chosen.extension().is_some_and(|e| TARGETS.iter().any(|t| e.eq_ignore_ascii_case(t.extension())));
+            if has_target_extension {
+                return Some(chosen.with_extension(target.extension()));
+            }
+            let mut path = chosen.clone().into_os_string();
+            path.push(format!(".{}", target.extension()));
+            return Some(path.into());
         }
-        let (source, suffix) = match target {
-            Target::YouTube => (self.video.as_ref()?, "360"),
-            Target::AmbiX => (self.spatial.as_ref()?, "ambix"),
-            Target::FuMa => (self.spatial.as_ref()?, "fuma"),
-        };
-        let stem = source.path.file_stem()?.to_string_lossy();
-        Some(source.path.with_file_name(format!("{stem}_{suffix}.{}", target.extension())))
+        target.default_output(&self.spatial.as_ref()?.path, self.video.as_ref().map(|s| s.path.as_path()))
     }
 
     fn job(&self, cx: &App) -> Option<Job> {

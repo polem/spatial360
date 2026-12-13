@@ -1,5 +1,7 @@
 use std::str::FromStr;
 
+use crate::parse_id;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
     AmbiX1,
@@ -34,6 +36,14 @@ impl Layout {
         }
     }
 
+    /// Inverse of `foa_pan`: first-order ambiX to this layout's first four channels.
+    pub(crate) fn foa_to_self_pan(self) -> Option<&'static str> {
+        match self {
+            Layout::AmbiX1 | Layout::AmbiX2 | Layout::AmbiX3 => None,
+            Layout::FuMa1 | Layout::FuMa2 => Some("pan=4c|c0=0.707107*c0|c1=c3|c2=c1|c3=c2"),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Layout::AmbiX1 => "B-format ambiX 1st order",
@@ -59,9 +69,6 @@ impl FromStr for Layout {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        LAYOUTS.into_iter().find(|l| l.id() == s).ok_or_else(|| {
-            let ids: Vec<_> = LAYOUTS.iter().map(|l| l.id()).collect();
-            format!("unknown spatial format {s:?} ({})", ids.join(", "))
-        })
+        parse_id(&LAYOUTS, Layout::id, "spatial format", s)
     }
 }

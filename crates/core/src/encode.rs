@@ -12,7 +12,7 @@ use crate::target::Target;
 use crate::validate::{Issue, Severity, validate};
 use crate::{Error, Result, tool_error};
 
-pub const SAMPLE_RATE: u32 = 48_000;
+const SAMPLE_RATE: u32 = 48_000;
 
 /// Spatial audio converted to first-order ambisonics at 48 kHz, 24-bit PCM.
 /// Video targets copy the video and add head-locked stereo on channels 5–6.
@@ -57,11 +57,10 @@ pub struct Report {
 
 impl Job {
     fn ffmpeg(&self, layout: Layout, target: &Path) -> Command {
-        let mut chain = format!("aresample={SAMPLE_RATE},{}", layout.foa_pan());
-        if let Some(pan) = self.target.output_pan() {
-            chain = format!("{chain},{pan}");
-        }
-        let spatial = usize::from(self.video.is_some());
+        let output_pan = self.target.output_pan().map_or(String::new(), |pan| format!(",{pan}"));
+        let chain = format!("aresample={SAMPLE_RATE},{}{output_pan}", layout.foa_pan());
+        let has_video = self.target.has_video();
+        let spatial = usize::from(has_video);
         // amerge refuses to negotiate formats unless the resampled head-locked layout is pinned.
         let filter = match self.head_locked {
             Some(_) => format!(
@@ -76,12 +75,15 @@ impl Job {
             cmd.arg("-i").arg(input);
         }
         cmd.args(["-filter_complex", &filter]);
-        if self.video.is_some() {
+        if has_video {
             cmd.args(["-map", "0:v:0", "-c:v", "copy"]);
         }
         cmd.args(["-map", "[a]", "-c:a", "pcm_s24le", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact"])
-            .args(["-f", self.target.extension()])
-            .arg(target);
+            .args(["-f", self.target.extension()]);
+        if !has_video {
+            cmd.args(["-rf64", "auto"]);
+        }
+        cmd.arg(target);
         cmd
     }
 }
@@ -107,8 +109,10 @@ pub fn check(job: &Job) -> Result<Check> {
     let video = job.video.as_deref().map(probe).transpose()?;
     let layout = job.layout.or_else(|| spatial.audio()?.channels.and_then(Layout::detect));
     let issues = validate(job, layout, &spatial, head_locked.as_ref(), video.as_ref());
-    let resampled =
-        [Some(&spatial), head_locked.as_ref()].into_iter().flatten().any(|m| m.audio().is_some_and(|a| a.sample_rate() != Some(SAMPLE_RATE)));
+    let resampled = [Some(&spatial), head_locked.as_ref().filter(|_| job.target.has_video())]
+        .into_iter()
+        .flatten()
+        .any(|m| m.audio().is_some_and(|a| a.sample_rate() != Some(SAMPLE_RATE)));
     let duration = match &video {
         Some(v) => v.video().and_then(|s| s.duration()),
         None => spatial.audio().and_then(|s| s.duration()),
