@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Builds target/dist/Spatial360.app (and a zip) with standalone ffmpeg/ffprobe.
+# Usage: scripts/bundle-macos.sh <dir holding static ffmpeg and ffprobe>
+set -euo pipefail
+ffmpeg_dir=${1:?usage: $0 <dir holding static ffmpeg and ffprobe>}
+cd "$(dirname "$0")/.."
+version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "spatial360-app") | .version')
+
+cargo build --release -p spatial360-app
+
+app=target/dist/Spatial360.app
+rm -rf target/dist
+mkdir -p "$app/Contents/MacOS"
+cp target/release/spatial360-app "$app/Contents/MacOS/Spatial360"
+cp "$ffmpeg_dir/ffmpeg" "$ffmpeg_dir/ffprobe" "$app/Contents/MacOS/"
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Spatial360</string>
+  <key>CFBundleDisplayName</key><string>Spatial360</string>
+  <key>CFBundleIdentifier</key><string>org.spatial360.Spatial360</string>
+  <key>CFBundleExecutable</key><string>Spatial360</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+
+# Ad-hoc signature: without a Developer ID the recipient approves the app once in Privacy & Security.
+# The nested ffmpeg/ffprobe keep their own signatures.
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+ditto -c -k --keepParent "$app" target/dist/Spatial360.zip
+ls -lh target/dist

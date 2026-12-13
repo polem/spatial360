@@ -10,7 +10,7 @@ use crate::probe::probe;
 use crate::spherical::{InitialView, StereoMode};
 use crate::target::Target;
 use crate::validate::{Issue, Severity, validate};
-use crate::{Error, Result, tool_error};
+use crate::{Error, Result, tool, tool_error};
 
 const SAMPLE_RATE: u32 = 48_000;
 
@@ -69,7 +69,7 @@ impl Job {
             ),
             None => format!("[{spatial}:a]{chain}[a]"),
         };
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(tool("ffmpeg"));
         cmd.args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1"]);
         for input in self.video.iter().chain([&self.spatial]).chain(&self.head_locked) {
             cmd.arg("-i").arg(input);

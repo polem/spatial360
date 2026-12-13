@@ -3,7 +3,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::{Error, Result, tool_error};
+use crate::{Error, Result, tool, tool_error};
 
 #[derive(Debug, Deserialize)]
 pub struct Media {
@@ -48,7 +48,7 @@ impl Stream {
 }
 
 pub fn probe(path: &Path) -> Result<Media> {
-    let out = Command::new("ffprobe")
+    let out = Command::new(tool("ffprobe"))
         .args([
             "-v", "error", "-of", "json", "-show_entries",
             "stream=codec_type,channels,sample_rate,width,height,r_frame_rate,duration",

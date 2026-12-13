@@ -38,6 +38,12 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The macOS bundle ships ffmpeg and ffprobe next to the app executable; elsewhere they come from PATH.
+fn tool(name: &str) -> std::path::PathBuf {
+    let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(name)));
+    bundled.filter(|path| path.is_file()).unwrap_or_else(|| name.into())
+}
+
 fn parse_id<T: Copy>(all: &[T], id: fn(T) -> &'static str, what: &str, s: &str) -> std::result::Result<T, String> {
     all.iter().copied().find(|v| id(*v) == s).ok_or_else(|| {
         let ids: Vec<_> = all.iter().map(|v| id(*v)).collect();
