@@ -3,23 +3,22 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::{Error, Result};
+use crate::{Error, Result, tool_error};
 
 #[derive(Debug, Deserialize)]
 pub struct Media {
-    pub streams: Vec<Stream>,
+    streams: Vec<Stream>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Stream {
-    pub codec_type: String,
-    pub codec_name: Option<String>,
+    codec_type: String,
     pub channels: Option<u32>,
-    pub sample_rate: Option<String>,
+    sample_rate: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
-    pub r_frame_rate: Option<String>,
-    pub duration: Option<String>,
+    r_frame_rate: Option<String>,
+    duration: Option<String>,
 }
 
 impl Media {
@@ -50,15 +49,15 @@ impl Stream {
 
 pub fn probe(path: &Path) -> Result<Media> {
     let out = Command::new("ffprobe")
-        .args(["-v", "error", "-show_streams", "-of", "json"])
+        .args([
+            "-v", "error", "-of", "json", "-show_entries",
+            "stream=codec_type,channels,sample_rate,width,height,r_frame_rate,duration",
+        ])
         .arg(path)
         .output()
         .map_err(|source| Error::Spawn { tool: "ffprobe", source })?;
     if !out.status.success() {
-        return Err(Error::Tool {
-            tool: "ffprobe",
-            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        });
+        return Err(tool_error("ffprobe", &out.stderr));
     }
     Ok(serde_json::from_slice(&out.stdout)?)
 }

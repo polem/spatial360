@@ -5,16 +5,15 @@ mod probe;
 mod spherical;
 mod validate;
 
-pub use encode::{Job, Progress, Stage, encode};
+pub use encode::{Job, Progress, Report, encode};
 pub use isobmff::{Inspection, inspect};
 pub use layout::Layout;
-pub use probe::{Media, probe};
 pub use spherical::{InitialView, StereoMode};
-pub use validate::{Issue, Severity, validate};
+pub use validate::{Issue, Severity};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{0}")]
+    #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("cannot run {tool}: {source}")]
     Spawn { tool: &'static str, source: std::io::Error },
@@ -26,8 +25,14 @@ pub enum Error {
     MalformedBox(String),
     #[error("{0}")]
     Unsupported(String),
-    #[error("job is invalid")]
+    #[error("job is invalid:\n{}", .0.iter().map(|i| format!("  {i}")).collect::<Vec<_>>().join("\n"))]
     Invalid(Vec<Issue>),
+    #[error("output does not carry the expected metadata: {0}")]
+    Verify(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+fn tool_error(tool: &'static str, stderr: &[u8]) -> Error {
+    Error::Tool { tool, stderr: String::from_utf8_lossy(stderr).trim().to_owned() }
+}

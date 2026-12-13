@@ -7,13 +7,16 @@ use std::path::Path;
 use crate::spherical::{self, InitialView, StereoMode};
 use crate::{Error, Result};
 
+type Kind = [u8; 4];
+
 enum Node {
-    Leaf { kind: [u8; 4], body: Vec<u8> },
-    Container { kind: [u8; 4], prefix: Vec<u8>, children: Vec<Node> },
-    Raw(Vec<u8>),
+    Leaf { kind: Kind, body: Vec<u8> },
+    Container { kind: Kind, prefix: Vec<u8>, children: Vec<Node> },
 }
 
-fn container_prefix(kind: &[u8; 4]) -> Option<usize> {
+const STSD_PATH: [&Kind; 4] = [b"mdia", b"minf", b"stbl", b"stsd"];
+
+fn container_prefix(kind: &Kind) -> Option<usize> {
     match kind {
         b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" | b"sv3d" | b"proj" => Some(0),
         b"stsd" => Some(8),
@@ -21,8 +24,45 @@ fn container_prefix(kind: &[u8; 4]) -> Option<usize> {
     }
 }
 
-fn fourcc(kind: &[u8; 4]) -> String {
-    String::from_utf8_lossy(kind).into_owned()
+fn malformed(kind: &Kind) -> Error {
+    Error::MalformedBox(String::from_utf8_lossy(kind).into_owned())
+}
+
+/// Decodes a box header from `bytes`, given how many bytes remain in the enclosing space.
+fn decode_header(bytes: &[u8], available: u64) -> Result<(Kind, u64, u64)> {
+    let kind: Kind = bytes.get(4..8).ok_or_else(|| Error::MalformedBox("truncated".into()))?.try_into().unwrap();
+    let (size, header) = match u32::from_be_bytes(bytes[..4].try_into().unwrap()) {
+        0 => (available, 8),
+        1 => (u64::from_be_bytes(bytes.get(8..16).ok_or_else(|| malformed(&kind))?.try_into().unwrap()), 16),
+        n => (n as u64, 8),
+    };
+    if size < header || size > available {
+        return Err(malformed(&kind));
+    }
+    Ok((kind, size, header))
+}
+
+fn write_box(kind: &Kind, out: &mut Vec<u8>, body: impl FnOnce(&mut Vec<u8>)) {
+    let start = out.len();
+    out.extend_from_slice(&[0; 8]);
+    body(out);
+    let size = out.len() - start;
+    match u32::try_from(size) {
+        Ok(size) => {
+            out[start..start + 4].copy_from_slice(&size.to_be_bytes());
+            out[start + 4..start + 8].copy_from_slice(kind);
+        }
+        Err(_) => {
+            let header = [&1u32.to_be_bytes()[..], kind, &(size as u64 + 8).to_be_bytes()].concat();
+            out.splice(start..start + 8, header);
+        }
+    }
+}
+
+pub(crate) fn frame(kind: &Kind, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(body.len() + 8);
+    write_box(kind, &mut out, |o| o.extend_from_slice(body));
+    out
 }
 
 fn parse(buf: &[u8]) -> Result<Vec<Node>> {
@@ -30,166 +70,117 @@ fn parse(buf: &[u8]) -> Result<Vec<Node>> {
     let mut pos = 0;
     while pos < buf.len() {
         let rest = &buf[pos..];
-        if rest.len() < 8 {
-            return Err(Error::MalformedBox("truncated".into()));
-        }
-        let kind: [u8; 4] = rest[4..8].try_into().unwrap();
-        let (size, header) = match u32::from_be_bytes(rest[..4].try_into().unwrap()) {
-            0 => (rest.len(), 8),
-            1 if rest.len() >= 16 => (u64::from_be_bytes(rest[8..16].try_into().unwrap()) as usize, 16),
-            1 => return Err(Error::MalformedBox(fourcc(&kind))),
-            n => (n as usize, 8),
-        };
-        if size < header || size > rest.len() {
-            return Err(Error::MalformedBox(fourcc(&kind)));
-        }
-        let body = &rest[header..size];
+        let (kind, size, header) = decode_header(rest, rest.len() as u64)?;
+        let body = &rest[header as usize..size as usize];
         nodes.push(match container_prefix(&kind) {
-            Some(p) if body.len() >= p => Node::Container {
-                kind,
-                prefix: body[..p].to_vec(),
-                children: parse(&body[p..])?,
-            },
+            Some(p) if body.len() >= p => Node::Container { kind, prefix: body[..p].to_vec(), children: parse(&body[p..])? },
             _ => Node::Leaf { kind, body: body.to_vec() },
         });
-        pos += size;
+        pos += size as usize;
     }
     Ok(nodes)
 }
 
 fn serialize(node: &Node, out: &mut Vec<u8>) {
-    let (kind, body) = match node {
-        Node::Raw(bytes) => return out.extend_from_slice(bytes),
-        Node::Leaf { kind, body } => (kind, body.clone()),
-        Node::Container { kind, prefix, children } => {
-            let mut body = prefix.clone();
-            children.iter().for_each(|c| serialize(c, &mut body));
-            (kind, body)
-        }
-    };
-    if body.len() + 8 > u32::MAX as usize {
-        out.extend_from_slice(&1u32.to_be_bytes());
-        out.extend_from_slice(kind);
-        out.extend_from_slice(&(body.len() as u64 + 16).to_be_bytes());
-    } else {
-        out.extend_from_slice(&(body.len() as u32 + 8).to_be_bytes());
-        out.extend_from_slice(kind);
+    match node {
+        Node::Leaf { kind, body } => write_box(kind, out, |o| o.extend_from_slice(body)),
+        Node::Container { kind, prefix, children } => write_box(kind, out, |o| {
+            o.extend_from_slice(prefix);
+            children.iter().for_each(|c| serialize(c, o));
+        }),
     }
-    out.extend_from_slice(&body);
 }
 
 impl Node {
-    fn kind(&self) -> Option<&[u8; 4]> {
+    fn kind(&self) -> &Kind {
         match self {
-            Node::Leaf { kind, .. } | Node::Container { kind, .. } => Some(kind),
-            Node::Raw(_) => None,
+            Node::Leaf { kind, .. } | Node::Container { kind, .. } => kind,
         }
     }
 
-    fn child(&self, kind: &[u8; 4]) -> Option<&Node> {
+    fn children(&self) -> &[Node] {
         match self {
-            Node::Container { children, .. } => children.iter().find(|c| c.kind() == Some(kind)),
-            _ => None,
-        }
-    }
-
-    fn child_mut(&mut self, kind: &[u8; 4]) -> Option<&mut Node> {
-        match self {
-            Node::Container { children, .. } => children.iter_mut().find(|c| c.kind() == Some(kind)),
-            _ => None,
+            Node::Container { children, .. } => children,
+            Node::Leaf { .. } => &[],
         }
     }
 
     fn body(&self) -> Option<&[u8]> {
         match self {
             Node::Leaf { body, .. } => Some(body),
-            _ => None,
+            Node::Container { .. } => None,
         }
     }
 
-    fn handler(&self) -> Option<[u8; 4]> {
-        let hdlr = self.child(b"mdia")?.child(b"hdlr")?.body()?;
-        hdlr.get(8..12)?.try_into().ok()
+    fn descend(&self, path: &[&Kind]) -> Option<&Node> {
+        path.iter().try_fold(self, |node, kind| node.children().iter().find(|c| c.kind() == *kind))
     }
 
-    fn first_sample_entry(&self) -> Option<&Node> {
-        match self.child(b"mdia")?.child(b"minf")?.child(b"stbl")?.child(b"stsd")? {
-            Node::Container { children, .. } => children.first(),
-            _ => None,
-        }
+    fn descend_mut(&mut self, path: &[&Kind]) -> Option<&mut Node> {
+        path.iter().try_fold(self, |node, kind| match node {
+            Node::Container { children, .. } => children.iter_mut().find(|c| c.kind() == *kind),
+            Node::Leaf { .. } => None,
+        })
     }
 
-    fn first_sample_entry_body_mut(&mut self) -> Option<&mut Vec<u8>> {
-        let stsd = self.child_mut(b"mdia")?.child_mut(b"minf")?.child_mut(b"stbl")?.child_mut(b"stsd")?;
-        match stsd {
-            Node::Container { children, .. } => match children.first_mut()? {
-                Node::Leaf { body, .. } => Some(body),
-                _ => None,
+    fn handler(&self) -> Option<Kind> {
+        self.descend(&[b"mdia", b"hdlr"])?.body()?.get(8..12)?.try_into().ok()
+    }
+
+    fn sample_entry(&self) -> Option<&[u8]> {
+        self.descend(&STSD_PATH)?.children().first()?.body()
+    }
+
+    fn sample_entry_mut(&mut self) -> Result<&mut Vec<u8>> {
+        match self.descend_mut(&STSD_PATH) {
+            Some(Node::Container { children, .. }) => match children.first_mut() {
+                Some(Node::Leaf { body, .. }) => Ok(body),
+                _ => Err(Error::MalformedBox("stsd".into())),
             },
-            _ => None,
-        }
-    }
-
-    fn push(&mut self, node: Node) {
-        if let Node::Container { children, .. } = self {
-            children.push(node);
+            _ => Err(Error::MalformedBox("stsd".into())),
         }
     }
 }
 
-/// Bytes of a sample entry before its child boxes.
-fn sample_entry_prefix(handler: &[u8; 4], body: &[u8]) -> Result<usize> {
+/// Bytes of a sample entry body before its child boxes.
+fn sample_entry_prefix(handler: &Kind, body: &[u8]) -> Option<usize> {
     match handler {
-        b"vide" => Ok(78),
-        b"soun" => match body.get(8..10).map(|v| u16::from_be_bytes([v[0], v[1]])) {
-            Some(0) => Ok(28),
-            Some(1) => Ok(44),
-            Some(2) => Ok(64),
-            _ => Err(Error::MalformedBox("sound sample entry".into())),
+        b"vide" => Some(78),
+        b"soun" => match u16::from_be_bytes(body.get(8..10)?.try_into().unwrap()) {
+            0 => Some(28),
+            1 => Some(44),
+            2 => Some(64),
+            _ => None,
         },
-        _ => Err(Error::Unsupported(format!("track handler {}", fourcc(handler)))),
+        _ => None,
     }
 }
 
 struct TopBox {
-    kind: [u8; 4],
     offset: u64,
     header: u64,
     size: u64,
 }
 
-fn top_level(file: &mut File) -> Result<Vec<TopBox>> {
+fn find_moov(file: &mut File) -> Result<TopBox> {
     let len = file.metadata()?.len();
-    let mut boxes = Vec::new();
     let mut pos = 0;
     while pos + 8 <= len {
+        let mut h = [0u8; 16];
+        let n = (len - pos).min(16) as usize;
         file.seek(SeekFrom::Start(pos))?;
-        let mut h = [0u8; 8];
-        file.read_exact(&mut h)?;
-        let kind: [u8; 4] = h[4..8].try_into().unwrap();
-        let (size, header) = match u32::from_be_bytes(h[..4].try_into().unwrap()) {
-            0 => (len - pos, 8),
-            1 => {
-                let mut large = [0u8; 8];
-                file.read_exact(&mut large)?;
-                (u64::from_be_bytes(large), 16)
-            }
-            n => (n as u64, 8),
-        };
-        if size < header || pos + size > len {
-            return Err(Error::MalformedBox(fourcc(&kind)));
+        file.read_exact(&mut h[..n])?;
+        let (kind, size, header) = decode_header(&h[..n], len - pos)?;
+        if &kind == b"moov" {
+            return Ok(TopBox { offset: pos, header, size });
         }
-        boxes.push(TopBox { kind, offset: pos, header, size });
         pos += size;
     }
-    Ok(boxes)
+    Err(Error::MalformedBox("moov".into()))
 }
 
 fn read_moov(file: &mut File) -> Result<(TopBox, Vec<Node>)> {
-    let moov = top_level(file)?
-        .into_iter()
-        .find(|b| &b.kind == b"moov")
-        .ok_or_else(|| Error::MalformedBox("moov".into()))?;
+    let moov = find_moov(file)?;
     let mut body = vec![0u8; (moov.size - moov.header) as usize];
     file.seek(SeekFrom::Start(moov.offset + moov.header))?;
     file.read_exact(&mut body)?;
@@ -197,8 +188,6 @@ fn read_moov(file: &mut File) -> Result<(TopBox, Vec<Node>)> {
     Ok((moov, nodes))
 }
 
-/// Adds st3d/sv3d and the V1 uuid to the video track and SA3D to the audio track.
-///
 /// The new `moov` replaces the old one in place when it ends the file, otherwise the old one
 /// becomes `free` and the new one is appended. `mdat` never moves, so chunk offsets stay valid.
 pub fn inject(path: &Path, stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<()> {
@@ -206,21 +195,19 @@ pub fn inject(path: &Path, stereo: StereoMode, view: InitialView, head_locked: b
     let (moov, mut tracks) = read_moov(&mut file)?;
 
     let (mut video, mut audio) = (false, false);
-    for trak in tracks.iter_mut().filter(|n| n.kind() == Some(b"trak")) {
+    for trak in tracks.iter_mut().filter(|n| n.kind() == b"trak") {
         match trak.handler().as_ref() {
             Some(b"vide") if !video => {
-                let entry = trak
-                    .first_sample_entry_body_mut()
-                    .ok_or_else(|| Error::MalformedBox("video stsd".into()))?;
+                let entry = trak.sample_entry_mut()?;
                 entry.extend(spherical::st3d(stereo));
                 entry.extend(spherical::sv3d(view));
-                trak.push(Node::Raw(spherical::uuid_v1(stereo, view)));
+                if let Node::Container { children, .. } = trak {
+                    children.push(Node::Leaf { kind: *b"uuid", body: spherical::uuid_v1_body(stereo, view) });
+                }
                 video = true;
             }
             Some(b"soun") if !audio => {
-                trak.first_sample_entry_body_mut()
-                    .ok_or_else(|| Error::MalformedBox("audio stsd".into()))?
-                    .extend(spherical::sa3d(head_locked));
+                trak.sample_entry_mut()?.extend(spherical::sa3d(head_locked));
                 audio = true;
             }
             _ => {}
@@ -254,52 +241,28 @@ pub struct Inspection {
     pub head_locked: bool,
 }
 
-fn fixed(bytes: &[u8]) -> f64 {
-    i32::from_be_bytes(bytes.try_into().unwrap()) as f64 / 65536.0
-}
-
 pub fn inspect(path: &Path) -> Result<Inspection> {
     let (_, tracks) = read_moov(&mut File::open(path)?)?;
     let mut found = Inspection::default();
-    for trak in tracks.iter().filter(|n| n.kind() == Some(b"trak")) {
-        let (Some(handler), Some(entry)) = (trak.handler(), trak.first_sample_entry().and_then(Node::body))
-        else {
-            continue;
-        };
-        let children = match sample_entry_prefix(&handler, entry) {
-            Ok(prefix) if prefix <= entry.len() => parse(&entry[prefix..])?,
-            _ => continue,
-        };
-        for child in &children {
+    for trak in tracks.iter().filter(|n| n.kind() == b"trak") {
+        let (Some(handler), Some(entry)) = (trak.handler(), trak.sample_entry()) else { continue };
+        let Some(children) = sample_entry_prefix(&handler, entry).and_then(|p| entry.get(p..)) else { continue };
+        for child in parse(children)? {
             match (child.kind(), child.body()) {
-                (Some(b"st3d"), Some(b)) => {
-                    found.stereo = match b.get(4) {
-                        Some(0) => Some(StereoMode::Mono),
-                        Some(1) => Some(StereoMode::TopBottom),
-                        Some(2) => Some(StereoMode::LeftRight),
-                        _ => None,
+                (b"st3d", Some(b)) => found.stereo = spherical::parse_st3d(b),
+                (b"SA3D", Some(b)) => {
+                    if let Some((channels, head_locked)) = spherical::parse_sa3d(b) {
+                        found.ambisonic_channels = Some(channels);
+                        found.head_locked = head_locked;
                     }
                 }
-                (Some(b"SA3D"), Some(b)) if b.len() >= 12 => {
-                    found.head_locked = b[1] & 0x80 != 0;
-                    found.ambisonic_channels = Some(u32::from_be_bytes(b[8..12].try_into().unwrap()));
+                (b"sv3d", None) => {
+                    found.initial_view = child.descend(&[b"proj", b"prhd"]).and_then(Node::body).and_then(spherical::parse_prhd)
                 }
                 _ => {}
             }
         }
-        let prhd = children
-            .iter()
-            .find(|c| c.kind() == Some(b"sv3d"))
-            .and_then(|s| s.child(b"proj"))
-            .and_then(|p| p.child(b"prhd"))
-            .and_then(Node::body);
-        if let Some(b) = prhd.filter(|b| b.len() >= 16) {
-            found.initial_view = Some(InitialView { yaw: fixed(&b[4..8]), pitch: fixed(&b[8..12]), roll: fixed(&b[12..16]) });
-        }
-        found.v1_uuid |= trak
-            .child(b"uuid")
-            .and_then(Node::body)
-            .is_some_and(|b| b.starts_with(&spherical::V1_UUID));
+        found.v1_uuid |= trak.descend(&[b"uuid"]).and_then(Node::body).is_some_and(|b| b.starts_with(&spherical::V1_UUID));
     }
     Ok(found)
 }
