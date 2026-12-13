@@ -8,18 +8,13 @@ use gpui_component::progress::Progress as ProgressBar;
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::{ActiveTheme, Disableable, IndexPath, Root, Sizable, Theme, ThemeMode, h_flex, v_flex};
-use spatial360_core::{Check, Error, InitialView, Job, Layout, Progress, Severity, StereoMode, check, describe, encode};
+use spatial360_core::{Check, Error, InitialView, Job, LAYOUTS, Progress, STEREO_MODES, Severity, StereoMode, TARGETS, Target, check, describe, encode};
 
 actions!(spatial360, [Encode, Cancel, OpenSpatial, Quit]);
 
 const WARNING: u32 = 0xF0B45A;
-const LAYOUTS: [(&str, Option<Layout>); 5] = [
-    ("Detect from channel count", None),
-    ("FuMa 1st order", Some(Layout::FuMa1)),
-    ("ambiX 1st order", Some(Layout::AmbiX1)),
-    ("ambiX 2nd order", Some(Layout::AmbiX2)),
-    ("ambiX 3rd order", Some(Layout::AmbiX3)),
-];
+
+type Choice = Entity<SelectState<Vec<SharedString>>>;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum SlotKind {
@@ -31,9 +26,9 @@ pub enum SlotKind {
 impl SlotKind {
     fn label(self) -> &'static str {
         match self {
-            SlotKind::Spatial => "Spatial audio",
-            SlotKind::HeadLocked => "Head-locked stereo (optional)",
-            SlotKind::Video => "360 video",
+            SlotKind::Spatial => "Spatial audio file",
+            SlotKind::HeadLocked => "Stereo file (optional)",
+            SlotKind::Video => "Video file",
         }
     }
 }
@@ -53,9 +48,11 @@ pub struct EncoderWindow {
     spatial: Option<Slot>,
     head_locked: Option<Slot>,
     video: Option<Slot>,
-    output: Option<PathBuf>,
-    stereo: StereoMode,
-    layout: Entity<SelectState<Vec<SharedString>>>,
+    /// Chosen in the save panel; otherwise the output is named after the inputs.
+    chosen_output: Option<PathBuf>,
+    target: Choice,
+    layout: Choice,
+    stereo: Choice,
     yaw: Entity<SliderState>,
     pitch: Entity<SliderState>,
     roll: Entity<SliderState>,
@@ -66,17 +63,37 @@ pub struct EncoderWindow {
     _subscriptions: Vec<Subscription>,
 }
 
+fn choice(names: impl IntoIterator<Item = &'static str>, window: &mut Window, cx: &mut App) -> Choice {
+    let names = names.into_iter().map(SharedString::from).collect();
+    cx.new(|cx| SelectState::new(names, Some(IndexPath::new(0)), window, cx))
+}
+
+fn selected(choice: &Choice, cx: &App) -> usize {
+    choice.read(cx).selected_index(cx).map_or(0, |i| i.row)
+}
+
+fn stereo_label(mode: StereoMode) -> &'static str {
+    match mode {
+        StereoMode::Mono => "Monoscopic",
+        StereoMode::TopBottom => "Top-Bottom Stereoscopic",
+        StereoMode::LeftRight => "Left-Right Stereoscopic",
+    }
+}
+
 fn angle_slider(cx: &mut App, limit: f32) -> Entity<SliderState> {
     cx.new(|_| SliderState::new().min(-limit).max(limit).step(1.).default_value(0.))
 }
 
 impl EncoderWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let names = LAYOUTS.iter().map(|(name, _)| SharedString::from(*name)).collect();
-        let layout = cx.new(|cx| SelectState::new(names, Some(IndexPath::new(0)), window, cx));
+        let target = choice(TARGETS.map(Target::name), window, cx);
+        let layout = choice(["Detect from channel count"].into_iter().chain(LAYOUTS.map(|l| l.name())), window, cx);
+        let stereo = choice(STEREO_MODES.map(stereo_label), window, cx);
         let (yaw, pitch, roll) = (angle_slider(cx, 180.), angle_slider(cx, 90.), angle_slider(cx, 180.));
-        let mut subscriptions =
-            vec![cx.subscribe_in(&layout, window, |this, _, _: &SelectEvent<Vec<SharedString>>, _, cx| this.recheck(cx))];
+        let mut subscriptions: Vec<_> = [&target, &layout, &stereo]
+            .into_iter()
+            .map(|c| cx.subscribe_in(c, window, |this, _, _: &SelectEvent<Vec<SharedString>>, _, cx| this.recheck(cx)))
+            .collect();
         for slider in [&yaw, &pitch, &roll] {
             subscriptions.push(cx.subscribe(slider, |this, _, event: &SliderEvent, cx| {
                 if matches!(event, SliderEvent::Release(_)) {
@@ -92,9 +109,10 @@ impl EncoderWindow {
             spatial: None,
             head_locked: None,
             video: None,
-            output: None,
-            stereo: StereoMode::Mono,
+            chosen_output: None,
+            target,
             layout,
+            stereo,
             yaw,
             pitch,
             roll,
@@ -123,9 +141,6 @@ impl EncoderWindow {
     }
 
     pub fn set_slot(&mut self, kind: SlotKind, path: Option<PathBuf>, cx: &mut Context<Self>) {
-        if let (SlotKind::Video, Some(p), None) = (kind, &path, &self.output) {
-            self.output = Some(default_output(p));
-        }
         *self.slot_mut(kind) = path.clone().map(|path| Slot { path, summary: None });
         if let Some(path) = path {
             let probe = path.clone();
@@ -149,20 +164,49 @@ impl EncoderWindow {
         slider.read(cx).value().end() as f64
     }
 
+    pub fn select_target(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let index = TARGETS.iter().position(|t| *t == target).unwrap_or_default();
+        self.target.update(cx, |state, cx| state.set_selected_index(Some(IndexPath::new(index)), window, cx));
+        self.recheck(cx);
+    }
+
+    fn selected_target(&self, cx: &App) -> Target {
+        TARGETS[selected(&self.target, cx)]
+    }
+
+    fn output(&self, cx: &App) -> Option<PathBuf> {
+        let target = self.selected_target(cx);
+        if let Some(chosen) = &self.chosen_output {
+            return Some(chosen.with_extension(target.extension()));
+        }
+        let (source, suffix) = match target {
+            Target::YouTube => (self.video.as_ref()?, "360"),
+            Target::AmbiX => (self.spatial.as_ref()?, "ambix"),
+            Target::FuMa => (self.spatial.as_ref()?, "fuma"),
+        };
+        let stem = source.path.file_stem()?.to_string_lossy();
+        Some(source.path.with_file_name(format!("{stem}_{suffix}.{}", target.extension())))
+    }
+
     fn job(&self, cx: &App) -> Option<Job> {
-        let selected = self.layout.read(cx).selected_index(cx).map_or(0, |i| i.row);
+        let target = self.selected_target(cx);
+        let video = match target.has_video() {
+            true => Some(self.video.as_ref()?.path.clone()),
+            false => None,
+        };
         Some(Job {
+            target,
             spatial: self.spatial.as_ref()?.path.clone(),
-            layout: LAYOUTS[selected].1,
-            head_locked: self.head_locked.as_ref().map(|s| s.path.clone()),
-            video: self.video.as_ref()?.path.clone(),
-            stereo: self.stereo,
+            layout: selected(&self.layout, cx).checked_sub(1).map(|i| LAYOUTS[i]),
+            head_locked: self.head_locked.as_ref().filter(|_| target.has_video()).map(|s| s.path.clone()),
+            video,
+            stereo: STEREO_MODES[selected(&self.stereo, cx)],
             initial_view: InitialView {
                 yaw: self.angle(&self.yaw, cx),
                 pitch: self.angle(&self.pitch, cx),
                 roll: self.angle(&self.roll, cx),
             },
-            output: self.output.clone()?,
+            output: self.output(cx)?,
         })
     }
 
@@ -246,14 +290,14 @@ impl EncoderWindow {
     }
 
     fn browse_output(&mut self, cx: &mut Context<Self>) {
-        let current = self.output.clone().unwrap_or_else(|| PathBuf::from("spatial360.mov"));
+        let current = self.output(cx).unwrap_or_else(|| PathBuf::from("spatial360").with_extension(self.selected_target(cx).extension()));
         let directory = current.parent().map(Path::to_path_buf).unwrap_or_default();
         let name = current.file_name().map(|n| n.to_string_lossy().into_owned());
         let path = cx.prompt_for_new_path(&directory, name.as_deref());
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(path))) = path.await {
                 this.update(cx, |this, cx| {
-                    this.output = Some(path);
+                    this.chosen_output = Some(path);
                     this.recheck(cx);
                 })
                 .ok();
@@ -262,7 +306,7 @@ impl EncoderWindow {
         .detach();
     }
 
-    fn render_slot(&self, kind: SlotKind, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_slot(&self, kind: SlotKind, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (name, summary) = match self.slot(kind) {
             Some(slot) => (
@@ -273,10 +317,11 @@ impl EncoderWindow {
                     Some(Err(e)) => div().child(e.clone()).text_color(theme.danger),
                 },
             ),
-            None => ("Drop a file here".to_string(), div()),
+            None if enabled => ("Drop a file here".to_string(), div()),
+            None => ("Not used by this output format".to_string(), div()),
         };
         let id = kind.label();
-        v_flex()
+        let slot = v_flex()
             .id(id)
             .gap_1()
             .p_3()
@@ -284,10 +329,6 @@ impl EncoderWindow {
             .border_1()
             .border_color(theme.border)
             .bg(theme.secondary)
-            .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
-            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                this.set_slot(kind, paths.paths().first().cloned(), cx);
-            }))
             .child(div().text_xs().text_color(theme.muted_foreground).child(kind.label()))
             .child(div().font_weight(FontWeight::MEDIUM).child(name))
             .child(summary.text_xs())
@@ -295,81 +336,88 @@ impl EncoderWindow {
                 h_flex()
                     .gap_2()
                     .pt_1()
-                    .child(Button::new((id, 0usize)).label("Browse…").small().on_click(cx.listener(move |this, _, _, cx| this.browse(kind, cx))))
+                    .child(
+                        Button::new((id, 0usize))
+                            .label("Browse…")
+                            .small()
+                            .disabled(!enabled)
+                            .on_click(cx.listener(move |this, _, _, cx| this.browse(kind, cx))),
+                    )
                     .child(
                         Button::new((id, 1usize))
                             .label("Clear")
                             .ghost()
                             .small()
-                            .disabled(self.slot(kind).is_none())
+                            .disabled(!enabled || self.slot(kind).is_none())
                             .on_click(cx.listener(move |this, _, _, cx| this.set_slot(kind, None, cx))),
                     ),
-            )
+            );
+        match enabled {
+            true => slot
+                .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
+                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                    this.set_slot(kind, paths.paths().first().cloned(), cx);
+                })),
+            false => slot.opacity(0.4),
+        }
     }
 
-    fn render_angle(&self, label: &'static str, slider: &Entity<SliderState>, cx: &App) -> impl IntoElement {
+    fn render_angle(&self, label: &'static str, slider: &Entity<SliderState>, enabled: bool, cx: &App) -> impl IntoElement {
         h_flex()
             .gap_3()
             .child(div().w(px(48.)).text_color(cx.theme().muted_foreground).child(label))
-            .child(div().flex_1().child(Slider::new(slider)))
+            .child(div().flex_1().child(Slider::new(slider).disabled(!enabled)))
             .child(div().w(px(48.)).text_right().child(format!("{:.0}°", self.angle(slider, cx))))
     }
 
-    fn render_inputs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_audio(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_video = self.selected_target(cx).has_video();
         v_flex()
-            .w(px(300.))
+            .w(px(320.))
             .flex_shrink_0()
             .gap_3()
             .p_4()
             .border_r_1()
             .border_color(cx.theme().border)
-            .child(section_title("Inputs", cx))
-            .child(self.render_slot(SlotKind::Spatial, cx))
-            .child(v_flex().gap_1().child(caption("Layout", cx)).child(Select::new(&self.layout)))
-            .child(self.render_slot(SlotKind::HeadLocked, cx))
-            .child(self.render_slot(SlotKind::Video, cx))
+            .child(section_title("Output format", cx))
+            .child(div().child(Select::new(&self.target)))
+            .child(section_title("Spatial audio", cx))
+            .child(v_flex().gap_1().child(caption("Format", cx)).child(Select::new(&self.layout)))
+            .child(self.render_slot(SlotKind::Spatial, true, cx))
+            .child(section_title("Head-locked stereo", cx))
+            .child(self.render_slot(SlotKind::HeadLocked, has_video, cx))
     }
 
-    fn render_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let conversion = match &self.check {
-            Some(Ok(Check { layout: Some(layout), .. })) => {
-                let head_locked = if self.head_locked.is_some() { " + head-locked stereo on ch 5–6" } else { "" };
-                format!("{} → ambiX 1st order{head_locked}, 24-bit PCM in MOV", layout.name())
-            }
-            _ => "Add spatial audio and a video to see the conversion".into(),
-        };
+    fn render_video(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_video = self.selected_target(cx).has_video();
+        let view = v_flex()
+            .gap_4()
+            .child(section_title("Initial view", cx))
+            .child(self.render_angle("Yaw", &self.yaw, has_video, cx))
+            .child(self.render_angle("Pitch", &self.pitch, has_video, cx))
+            .child(self.render_angle("Roll", &self.roll, has_video, cx));
         v_flex()
             .flex_1()
             .min_w_0()
-            .gap_4()
+            .gap_3()
             .p_4()
-            .child(section_title("Initial view", cx))
-            .child(self.render_angle("Yaw", &self.yaw, cx))
-            .child(self.render_angle("Pitch", &self.pitch, cx))
-            .child(self.render_angle("Roll", &self.roll, cx))
-            .child(
-                v_flex()
-                    .gap_1()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(caption("Audio conversion", cx))
-                    .child(conversion),
-            )
+            .child(section_title("Video", cx))
+            .child(v_flex().gap_1().child(caption("Video layout", cx)).child(Select::new(&self.stereo).disabled(!has_video)))
+            .child(self.render_slot(SlotKind::Video, has_video, cx))
+            .child(if has_video { view } else { view.opacity(0.4) })
     }
 
     fn render_output(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let stereo_buttons = [StereoMode::Mono, StereoMode::TopBottom, StereoMode::LeftRight].map(|mode| {
-            let button = Button::new(mode.name()).label(mode.name()).small();
-            let button = if self.stereo == mode { button.primary() } else { button.outline() };
-            button
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.stereo = mode;
-                    this.recheck(cx);
-                }))
-        });
-        let output = self.output.as_deref().map_or("Not set".into(), |p| p.display().to_string());
+        let target = self.selected_target(cx);
+        let conversion = match &self.check {
+            Some(Ok(Check { layout: Some(layout), resampled, .. })) => {
+                let head_locked = if target.has_video() && self.head_locked.is_some() { " + head-locked stereo on ch 5–6" } else { "" };
+                let resampled = if *resampled { ", resampled to 48 kHz" } else { "" };
+                format!("{} → {}{head_locked}, 24-bit PCM{resampled}", layout.name(), target.name())
+            }
+            _ => "Add the inputs to see the conversion".into(),
+        };
+        let output = self.output(cx).map_or("Not set".into(), |p| p.display().to_string());
         v_flex()
             .w(px(340.))
             .flex_shrink_0()
@@ -378,14 +426,22 @@ impl EncoderWindow {
             .border_l_1()
             .border_color(cx.theme().border)
             .child(section_title("Output", cx))
-            .child(v_flex().gap_1().child(caption("Target", cx)).child("YouTube — ambiX 1st order (MOV, PCM)"))
-            .child(v_flex().gap_1().child(caption("Stereo mode", cx)).child(h_flex().gap_1().children(stereo_buttons)))
             .child(
                 v_flex()
                     .gap_1()
                     .child(caption("Save as", cx))
                     .child(div().text_sm().child(output))
                     .child(Button::new("save-as").label("Choose…").small().on_click(cx.listener(|this, _, _, cx| this.browse_output(cx)))),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(caption("Conversion", cx))
+                    .child(conversion),
             )
             .child(div().flex_1())
             .child(
@@ -436,9 +492,8 @@ impl EncoderWindow {
                 (color, i.to_string())
             })),
             Some(Err(e)) => lines.push((theme.danger, e.clone())),
-            None if self.spatial.is_none() || self.video.is_none() => {
-                lines.push((theme.muted_foreground, "Add spatial audio and a 360 video to start.".into()))
-            }
+            None if self.spatial.is_none() => lines.push((theme.muted_foreground, "Add spatial audio to start.".into())),
+            None if self.video.is_none() => lines.push((theme.muted_foreground, "Add a 360 video to start.".into())),
             None => {}
         }
         v_flex()
@@ -460,8 +515,8 @@ impl Render for EncoderWindow {
             None => h_flex()
                 .flex_1()
                 .items_stretch()
-                .child(self.render_inputs(cx))
-                .child(self.render_view(cx))
+                .child(self.render_audio(cx))
+                .child(self.render_video(cx))
                 .child(self.render_output(cx))
                 .into_any_element(),
         };
@@ -489,11 +544,6 @@ fn caption(text: &'static str, cx: &App) -> impl IntoElement {
 
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
-}
-
-fn default_output(video: &Path) -> PathBuf {
-    let stem = video.file_stem().map_or("output".into(), |s| s.to_string_lossy().into_owned());
-    video.with_file_name(format!("{stem}_360.mov"))
 }
 
 pub fn init(cx: &mut App) {

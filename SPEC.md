@@ -19,24 +19,27 @@ loudness), video re-encoding, batch queue, Windows.
 
 | Slot | Required | Accepted |
 |---|---|---|
-| Spatial audio | yes | WAV / BWF / RF64, 48 kHz, 16/24-bit or 32f |
-| Head-locked audio | no | Stereo WAV, 48 kHz |
+| Spatial audio | yes | WAV / BWF / RF64, any rate (resampled to 48 kHz), 16/24-bit or 32f |
+| Head-locked audio | no (video targets only) | Stereo WAV, any rate (resampled to 48 kHz) |
 | Video | no (audio-only targets) | MOV / MP4: H.264, H.265, ProRes, DNxHR; equirectangular, mono / top-bottom / left-right |
 
 ### Spatial audio layouts and conversion
 
-The layout is detected from the channel count and can be overridden.
+The layout is detected from the channel count (ambiX wins over FuMa) and can be
+overridden. Names and CLI ids follow the FB360 Encoder (`ambix-first`,
+`fuma-second`…).
 
 | Input layout | Ch | To ambiX 1st order (FOA) |
 |---|---|---|
 | FuMa 1st order | 4 | reorder WXYZ → WYZX, W × √2 |
 | ambiX 1st order (ACN/SN3D) | 4 | as is |
 | ambiX 2nd order | 9 | keep ACN 0–3 |
+| FuMa 2nd order | 9 | as FuMa 1st order on channels 0–3 |
 | ambiX 3rd order | 16 | keep ACN 0–3 |
 | Hybrid 8 ch (TBE) | 8 | matrix — pending M0 |
 
 Validation:
-- sample rate 48 kHz, channel count matches layout;
+- channel count matches layout; other rates are resampled, never rejected;
 - audio vs video duration: warning above one video frame, error above 1 s;
 - video codec vs container (see §3), stereo mode vs frame aspect.
 
@@ -48,6 +51,7 @@ Validation:
 | YouTube — FOA + head-locked | MOV | copy | 6 ch PCM | as above, `SA3D` head-locked |
 | Spatial Matroska | MKV | copy | Opus, mapping family 2 (+ non-diegetic stereo) | `Projection`, `StereoMode` |
 | Audio only | MKV | — | Opus, mapping family 2 | — |
+| B-format ambiX / FuMa 1st order | WAV | — | 4 ch PCM | — |
 
 Container rules:
 - ProRes and DNxHR force MOV; MP4 is offered only for H.264/H.265.
@@ -82,20 +86,26 @@ reticle must move the same way. Verify against a YouTube upload.
 
 ## 5. User interface (GPUI)
 
-One window, three columns, minimum 1100×720.
+One window, three columns, minimum 1100×720. The flow follows the FB360
+Encoder: the output format is chosen first and decides which sections are
+active; sections a target does not use are dimmed and ignored, their files kept.
 
-- **Inputs (left):** three slots (spatial, head-locked, video). Each slot is a
-  drop target with Browse and Clear, a format summary and a status:
-  valid / warning / error / ignored by target. The spatial slot has a layout
-  picker.
-- **Preview (centre):** a static frame of one eye (the left/top eye for
-  stereo) with an initial-view reticle. Yaw slider plus numeric yaw, pitch and
-  roll. A conversion line shows input layout → output layout and the method.
+- **Audio (left):** output format picker, then spatial audio (format picker,
+  file slot), then head-locked stereo (file slot, video targets only). Each slot
+  is a drop target with Browse and Clear and a format summary.
+- **Video (centre):** video layout picker (Monoscopic / Top-Bottom /
+  Left-Right Stereoscopic), video file slot, initial view (yaw, pitch, roll).
+  M4 adds a static single-eye frame with an initial-view reticle.
 - **Output (right):**
-  - target picker and audio codec (PCM/AAC where allowed);
-  - stereo mode, disabled when the target has no video;
-  - output path with Browse; the extension follows the container rule;
+  - output path, named after the inputs (`<video>_360.mov`,
+    `<spatial>_ambix.wav`…) until Choose… sets one; the extension follows the
+    target;
+  - conversion line: input layout → target, head-locked, resampling;
   - Encode, disabled while any error stands.
+
+Departures from FB360: head-locked stereo stays available for YouTube (6 ch
+`SA3D`, which FB360 greyed out); no Focus (it only applies to the Meta 360
+target, deferred to M0); no "From Pro Tools" (its transform is undocumented).
 - **Footer:** validation messages and a summary of what will be written.
 - **While encoding:** the window shows the encoding view. Stages are probe →
   convert audio → mux → inject metadata → verify, with a progress bar, ETA,
@@ -154,6 +164,7 @@ crates/
    - bundled, signed ffmpeg.
 3. **M3 — All v1 targets:**
    - MP4 container for H.264/H.265;
+   - done early: B-format ambiX/FuMa WAV outputs;
    - Matroska/Opus, audio-only;
    - AAC 4 ch.
 4. **M4 — Preview:** single-eye frame, initial-view reticle, yaw/pitch/roll.

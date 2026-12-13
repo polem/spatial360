@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use spatial360_core::{Error, InitialView, Job, Layout, StereoMode, encode, inspect};
+use spatial360_core::{Error, InitialView, Job, Layout, StereoMode, Target, encode, inspect};
 
 fn ffmpeg(cmd: &mut Command) {
     let status = cmd.args(["-hide_banner", "-loglevel", "error", "-y"]).status().unwrap();
@@ -11,10 +11,14 @@ fn ffmpeg(cmd: &mut Command) {
 
 /// A 2 s, 48 kHz WAV whose channel i is a sine at `freqs[i]`.
 fn tones(dir: &Path, name: &str, freqs: &[u32]) -> PathBuf {
+    tones_at(dir, name, freqs, 48_000)
+}
+
+fn tones_at(dir: &Path, name: &str, freqs: &[u32], rate: u32) -> PathBuf {
     let path = dir.join(name);
     let mut cmd = Command::new("ffmpeg");
     for f in freqs {
-        cmd.args(["-f", "lavfi", "-i"]).arg(format!("sine=f={f}:sample_rate=48000:d=2"));
+        cmd.args(["-f", "lavfi", "-i"]).arg(format!("sine=f={f}:sample_rate={rate}:d=2"));
     }
     let inputs: String = (0..freqs.len()).map(|i| format!("[{i}]")).collect();
     cmd.arg("-filter_complex").arg(format!("{inputs}amerge=inputs={}", freqs.len()));
@@ -65,10 +69,11 @@ fn dominant(channels: &[Vec<f32>], candidates: &[u32]) -> Vec<u32> {
 
 fn job(dir: &Path, spatial: PathBuf, layout: Layout, video: PathBuf) -> Job {
     Job {
+        target: Target::YouTube,
         spatial,
         layout: Some(layout),
         head_locked: None,
-        video,
+        video: Some(video),
         stereo: StereoMode::Mono,
         initial_view: InitialView::default(),
         output: dir.join("out.mov"),
@@ -114,6 +119,52 @@ fn second_order_input_keeps_its_first_four_channels_then_the_head_locked_pair() 
 }
 
 #[test]
+fn fuma_second_order_input_keeps_w_x_y_z_reordered_to_acn() {
+    let dir = tempfile::tempdir().unwrap();
+    let fuma = tones(dir.path(), "fuma2.wav", &[100, 200, 300, 400, 500, 600, 700, 800, 900]); // W X Y Z R S T U V
+    let job = job(dir.path(), fuma, Layout::FuMa2, video(dir.path(), "64x32"));
+
+    encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
+
+    assert_eq!(dominant(&channel_samples(&job.output, 4), &[100, 200, 300, 400]), [100, 300, 400, 200]); // W Y Z X
+}
+
+#[test]
+fn inputs_at_other_rates_are_resampled_to_48_khz() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = job(dir.path(), tones_at(dir.path(), "foa.wav", &[200, 400, 800, 1600], 44_100), Layout::AmbiX1, video(dir.path(), "64x32"));
+    job.head_locked = Some(tones_at(dir.path(), "narration.wav", &[1000, 1100], 96_000));
+
+    encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
+
+    assert_eq!(dominant(&channel_samples(&job.output, 6), &[200, 400, 800, 1600, 1000, 1100]), [200, 400, 800, 1600, 1000, 1100]);
+}
+
+#[test]
+fn fuma_wav_target_writes_w_x_y_z_with_w_lowered_3_db() {
+    let dir = tempfile::tempdir().unwrap();
+    let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]); // W Y Z X
+    let job = Job {
+        target: Target::FuMa,
+        spatial: foa,
+        layout: Some(Layout::AmbiX1),
+        head_locked: None,
+        video: None,
+        stereo: StereoMode::Mono,
+        initial_view: InitialView::default(),
+        output: dir.path().join("out.wav"),
+    };
+
+    let report = encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
+
+    let out = channel_samples(&job.output, 4);
+    assert_eq!(dominant(&out, &[200, 400, 800, 1600]), [200, 1600, 400, 800]); // W X Y Z
+    let w_gain = magnitude(&out[0], 200) / magnitude(&out[1], 1600);
+    assert!((w_gain - 0.5f64.sqrt()).abs() < 0.02, "W gain {w_gain}");
+    assert!(report.inspection.is_none());
+}
+
+#[test]
 fn head_locked_top_bottom_job_writes_metadata_ffprobe_understands() {
     let dir = tempfile::tempdir().unwrap();
     let job = head_locked_top_bottom_job(dir.path());
@@ -141,7 +192,7 @@ fn layout_that_does_not_match_the_channel_count_is_rejected() {
 
     let Err(Error::Invalid(issues)) = encode(&job, &AtomicBool::new(false), |_| {}) else { panic!("expected an invalid job") };
 
-    assert_eq!(issues[0].message, "spatial audio has 4 channels, ambiX 2nd order expects 9");
+    assert_eq!(issues[0].message, "spatial audio has 4 channels, B-format ambiX 2nd order expects 9");
     assert!(!job.output.exists());
 }
 
@@ -151,8 +202,8 @@ fn output_that_points_at_an_input_is_rejected() {
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
     let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "64x32"));
     job.output = job.spatial.with_extension("MOV");
-    std::fs::copy(&job.video, &job.output).unwrap();
-    job.video = job.output.clone();
+    std::fs::copy(job.video.as_ref().unwrap(), &job.output).unwrap();
+    job.video = Some(job.output.clone());
 
     let Err(Error::Invalid(issues)) = encode(&job, &AtomicBool::new(false), |_| {}) else { panic!("expected an invalid job") };
 

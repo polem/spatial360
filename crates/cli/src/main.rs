@@ -2,10 +2,10 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand};
-use spatial360_core::{InitialView, Job, Layout, StereoMode, encode, inspect};
+use spatial360_core::{InitialView, Job, Layout, StereoMode, Target, encode, inspect};
 
 #[derive(Parser)]
-#[command(version, about = "Package spatial audio and 360° video for YouTube")]
+#[command(version, about = "Package spatial audio for 360° video")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -13,19 +13,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Mux, convert to first-order ambiX and tag a 360 MOV
+    /// Convert spatial audio to first-order ambisonics, muxed and tagged with the video for video targets
     Encode {
+        /// yt360-ambix-first, ambix-first or fuma-first
+        #[arg(long, default_value = "yt360-ambix-first")]
+        output_format: Target,
         #[arg(long)]
         spatial: PathBuf,
-        /// Detected from the channel count when omitted
+        /// ambix-first, fuma-first, ambix-second, fuma-second or ambix-third; detected from the channel count when omitted
         #[arg(long)]
-        layout: Option<Layout>,
+        spatial_format: Option<Layout>,
         #[arg(long)]
-        head_locked: Option<PathBuf>,
+        headlocked: Option<PathBuf>,
         #[arg(long)]
-        video: PathBuf,
+        video: Option<PathBuf>,
+        /// mono, top-bottom or left-right
         #[arg(long, default_value = "mono")]
-        stereo: StereoMode,
+        video_layout: StereoMode,
         #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
         yaw: f64,
         #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
@@ -41,13 +45,25 @@ enum Command {
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Encode { spatial, layout, head_locked, video, stereo, yaw, pitch, roll, output } => {
-            let job = Job { spatial, layout, head_locked, video, stereo, initial_view: InitialView { yaw, pitch, roll }, output };
+        Command::Encode { output_format, spatial, spatial_format, headlocked, video, video_layout, yaw, pitch, roll, output } => {
+            let job = Job {
+                target: output_format,
+                spatial,
+                layout: spatial_format,
+                head_locked: headlocked,
+                video,
+                stereo: video_layout,
+                initial_view: InitialView { yaw, pitch, roll },
+                output,
+            };
             let result = encode(&job, &AtomicBool::new(false), |p| eprint!("\r{p:<12}"));
             eprintln!();
             let report = result?;
             report.warnings.iter().for_each(|w| eprintln!("{w}"));
-            println!("{} ({} → ambiX 1st order) {:?}", job.output.display(), report.layout.name(), report.inspection);
+            println!("{} ({} → {})", job.output.display(), report.layout.name(), job.target.name());
+            if let Some(inspection) = report.inspection {
+                println!("{inspection:?}");
+            }
         }
         Command::Inspect { file } => println!("{:?}", inspect(&file)?),
     }

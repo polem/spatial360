@@ -8,17 +8,22 @@ use crate::isobmff::{Inspection, inject, inspect};
 use crate::layout::Layout;
 use crate::probe::probe;
 use crate::spherical::{InitialView, StereoMode};
+use crate::target::Target;
 use crate::validate::{Issue, Severity, validate};
 use crate::{Error, Result, tool_error};
 
-/// YouTube first-order ambisonics: video copied, audio converted to 4 (or 4+2) ch PCM in MOV.
+pub const SAMPLE_RATE: u32 = 48_000;
+
+/// Spatial audio converted to first-order ambisonics at 48 kHz, 24-bit PCM.
+/// Video targets copy the video and add head-locked stereo on channels 5–6.
 #[derive(Debug, Clone)]
 pub struct Job {
+    pub target: Target,
     pub spatial: PathBuf,
     /// Detected from the channel count when `None`.
     pub layout: Option<Layout>,
     pub head_locked: Option<PathBuf>,
-    pub video: PathBuf,
+    pub video: Option<PathBuf>,
     pub stereo: StereoMode,
     pub initial_view: InitialView,
     pub output: PathBuf,
@@ -46,36 +51,45 @@ impl fmt::Display for Progress {
 pub struct Report {
     pub layout: Layout,
     pub warnings: Vec<Issue>,
-    pub inspection: Inspection,
+    /// Spherical metadata read back from a video target.
+    pub inspection: Option<Inspection>,
 }
 
 impl Job {
     fn ffmpeg(&self, layout: Layout, target: &Path) -> Command {
-        let pan = layout.foa_pan();
+        let mut chain = format!("aresample={SAMPLE_RATE},{}", layout.foa_pan());
+        if let Some(pan) = self.target.output_pan() {
+            chain = format!("{chain},{pan}");
+        }
+        let spatial = usize::from(self.video.is_some());
+        // amerge refuses to negotiate formats unless the resampled head-locked layout is pinned.
         let filter = match self.head_locked {
-            Some(_) => format!("[1:a]{pan}[s];[s][2:a]amerge=inputs=2,pan=6c|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4|c5=c5[a]"),
-            None => format!("[1:a]{pan}[a]"),
+            Some(_) => format!(
+                "[{spatial}:a]{chain}[s];[{}:a]aresample={SAMPLE_RATE},aformat=channel_layouts=stereo[h];[s][h]amerge=inputs=2,pan=6c|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4|c5=c5[a]",
+                spatial + 1
+            ),
+            None => format!("[{spatial}:a]{chain}[a]"),
         };
         let mut cmd = Command::new("ffmpeg");
-        cmd.args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1"])
-            .arg("-i")
-            .arg(&self.video)
-            .arg("-i")
-            .arg(&self.spatial);
-        if let Some(hl) = &self.head_locked {
-            cmd.arg("-i").arg(hl);
+        cmd.args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1"]);
+        for input in self.video.iter().chain([&self.spatial]).chain(&self.head_locked) {
+            cmd.arg("-i").arg(input);
         }
-        cmd.args([
-            "-filter_complex", &filter, "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "pcm_s24le",
-            "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-f", "mov",
-        ])
-        .arg(target);
+        cmd.args(["-filter_complex", &filter]);
+        if self.video.is_some() {
+            cmd.args(["-map", "0:v:0", "-c:v", "copy"]);
+        }
+        cmd.args(["-map", "[a]", "-c:a", "pcm_s24le", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact"])
+            .args(["-f", self.target.extension()])
+            .arg(target);
         cmd
     }
 }
 
 pub struct Check {
     pub layout: Option<Layout>,
+    /// An input is not at 48 kHz and will be resampled.
+    pub resampled: bool,
     pub issues: Vec<Issue>,
     duration: Option<f64>,
 }
@@ -90,10 +104,16 @@ impl Check {
 pub fn check(job: &Job) -> Result<Check> {
     let spatial = probe(&job.spatial)?;
     let head_locked = job.head_locked.as_deref().map(probe).transpose()?;
-    let video = probe(&job.video)?;
+    let video = job.video.as_deref().map(probe).transpose()?;
     let layout = job.layout.or_else(|| spatial.audio()?.channels.and_then(Layout::detect));
-    let issues = validate(job, layout, &spatial, head_locked.as_ref(), &video);
-    Ok(Check { layout, issues, duration: video.video().and_then(|v| v.duration()) })
+    let issues = validate(job, layout, &spatial, head_locked.as_ref(), video.as_ref());
+    let resampled =
+        [Some(&spatial), head_locked.as_ref()].into_iter().flatten().any(|m| m.audio().is_some_and(|a| a.sample_rate() != Some(SAMPLE_RATE)));
+    let duration = match &video {
+        Some(v) => v.video().and_then(|s| s.duration()),
+        None => spatial.audio().and_then(|s| s.duration()),
+    };
+    Ok(Check { layout, resampled, issues, duration })
 }
 
 /// Setting `cancel` stops ffmpeg and returns `Error::Cancelled`.
@@ -104,10 +124,12 @@ pub fn encode(job: &Job, cancel: &AtomicBool, mut on_progress: impl FnMut(Progre
         return Err(Error::Invalid(check.issues));
     };
 
-    let partial = job.output.with_extension("partial.mov");
+    let partial = job.output.with_extension(format!("partial.{}", job.target.extension()));
     let result = mux(job.ffmpeg(layout, &partial), check.duration, cancel, &mut on_progress).and_then(|()| {
-        on_progress(Progress::Inject);
-        inject(&partial, job.stereo, job.initial_view, job.head_locked.is_some())?;
+        if job.target.has_video() {
+            on_progress(Progress::Inject);
+            inject(&partial, job.stereo, job.initial_view, job.head_locked.is_some())?;
+        }
         on_progress(Progress::Verify);
         verify(job, &partial)
     });
@@ -168,9 +190,18 @@ fn report_progress(
     Ok(())
 }
 
-fn verify(job: &Job, path: &Path) -> Result<Inspection> {
+fn verify(job: &Job, path: &Path) -> Result<Option<Inspection>> {
     let head_locked = job.head_locked.is_some();
     let channels = if head_locked { 6 } else { 4 };
+    let media = probe(path)?;
+    let audio = media.audio();
+    let (found_channels, found_rate) = (audio.and_then(|a| a.channels), audio.and_then(|a| a.sample_rate()));
+    if (found_channels, found_rate) != (Some(channels), Some(SAMPLE_RATE)) {
+        return Err(Error::Verify(format!("{found_channels:?} audio channels at {found_rate:?} Hz")));
+    }
+    if !job.target.has_video() {
+        return Ok(None);
+    }
     let found = inspect(path)?;
     let want = job.initial_view;
     let written_as_asked =
@@ -182,9 +213,8 @@ fn verify(job: &Job, path: &Path) -> Result<Inspection> {
         ambisonic_channels: Some(channels),
         head_locked,
     };
-    let audio_channels = probe(path)?.audio().and_then(|a| a.channels);
-    if found != expected || found.initial_view.is_none() || audio_channels != Some(channels) {
-        return Err(Error::Verify(format!("{found:?}, {audio_channels:?} audio channels")));
+    if found != expected || found.initial_view.is_none() {
+        return Err(Error::Verify(format!("{found:?}")));
     }
-    Ok(found)
+    Ok(Some(found))
 }

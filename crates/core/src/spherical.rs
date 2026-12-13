@@ -12,7 +12,7 @@ pub enum StereoMode {
     LeftRight = 2,
 }
 
-const STEREO_MODES: [StereoMode; 3] = [StereoMode::Mono, StereoMode::TopBottom, StereoMode::LeftRight];
+pub const STEREO_MODES: [StereoMode; 3] = [StereoMode::Mono, StereoMode::TopBottom, StereoMode::LeftRight];
 
 impl StereoMode {
     fn from_code(code: u8) -> Option<Self> {

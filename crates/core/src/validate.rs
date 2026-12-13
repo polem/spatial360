@@ -5,8 +5,6 @@ use crate::encode::Job;
 use crate::layout::Layout;
 use crate::probe::Media;
 
-const SAMPLE_RATE: u32 = 48_000;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Error,
@@ -41,13 +39,14 @@ fn same_file(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-pub fn validate(job: &Job, layout: Option<Layout>, spatial: &Media, head_locked: Option<&Media>, video: &Media) -> Vec<Issue> {
+pub fn validate(job: &Job, layout: Option<Layout>, spatial: &Media, head_locked: Option<&Media>, video: Option<&Media>) -> Vec<Issue> {
     let mut issues = Vec::new();
 
-    if !job.output.extension().is_some_and(|e| e.eq_ignore_ascii_case("mov")) {
-        issues.push(error("output must be a .mov file"));
+    let extension = job.target.extension();
+    if !job.output.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension)) {
+        issues.push(error(format!("output must be a .{extension} file")));
     }
-    let inputs = [Some(&job.spatial), job.head_locked.as_ref(), Some(&job.video)];
+    let inputs = [Some(&job.spatial), job.head_locked.as_ref(), job.video.as_ref()];
     if inputs.into_iter().flatten().any(|input| same_file(input, &job.output)) {
         issues.push(error("output would overwrite an input"));
     }
@@ -66,19 +65,21 @@ pub fn validate(job: &Job, layout: Option<Layout>, spatial: &Media, head_locked:
         Some(_) => {}
         None => issues.push(error(format!("cannot guess a layout for {channels} channels, set one"))),
     }
-    if audio.sample_rate() != Some(SAMPLE_RATE) {
-        issues.push(error("spatial audio must be 48 kHz"));
+
+    if !job.target.has_video() {
+        if job.video.is_some() || job.head_locked.is_some() {
+            issues.push(error(format!("{} takes no video or head-locked audio", job.target.name())));
+        }
+        return issues;
     }
 
     let head_locked = head_locked.map(|m| m.audio());
-    match head_locked {
-        Some(Some(s)) if s.channels == Some(2) && s.sample_rate() == Some(SAMPLE_RATE) => {}
-        Some(_) => issues.push(error("head-locked audio must be stereo at 48 kHz")),
-        None => {}
+    if head_locked.is_some_and(|s| s.and_then(|s| s.channels) != Some(2)) {
+        issues.push(error("head-locked audio must be stereo"));
     }
 
-    let Some(v) = video.video() else {
-        issues.push(error("video file has no video stream"));
+    let Some(v) = video.and_then(|m| m.video()) else {
+        issues.push(error(if job.video.is_none() { "a video file is required" } else { "video file has no video stream" }));
         return issues;
     };
     if let (Some(w), Some(h)) = (v.width, v.height) {

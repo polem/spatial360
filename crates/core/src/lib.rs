@@ -3,13 +3,15 @@ mod isobmff;
 mod layout;
 mod probe;
 mod spherical;
+mod target;
 mod validate;
 
 pub use encode::{Check, Job, Progress, Report, check, encode};
 pub use probe::describe;
 pub use isobmff::{Inspection, inspect};
-pub use layout::Layout;
-pub use spherical::{InitialView, StereoMode};
+pub use layout::{LAYOUTS, Layout};
+pub use spherical::{InitialView, STEREO_MODES, StereoMode};
+pub use target::{TARGETS, Target};
 pub use validate::{Issue, Severity};
 
 #[derive(Debug, thiserror::Error)]
