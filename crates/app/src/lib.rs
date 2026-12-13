@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::progress::Progress as ProgressBar;
@@ -13,6 +14,7 @@ use spatial360_core::{Check, Error, InitialView, Job, LAYOUTS, Progress, STEREO_
 actions!(spatial360, [Encode, Cancel, OpenSpatial, Quit]);
 
 const WARNING: u32 = 0xF0B45A;
+const ACCENT: u32 = 0x2D9CDB;
 
 type Choice = Entity<SelectState<Vec<SharedString>>>;
 
@@ -27,8 +29,15 @@ impl SlotKind {
     fn label(self) -> &'static str {
         match self {
             SlotKind::Spatial => "Spatial audio file",
-            SlotKind::HeadLocked => "Stereo file (optional)",
+            SlotKind::HeadLocked => "Stereo file",
             SlotKind::Video => "Video file",
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            SlotKind::Spatial | SlotKind::HeadLocked => "Drop or load wav file",
+            SlotKind::Video => "Drop or load video file",
         }
     }
 }
@@ -306,112 +315,82 @@ impl EncoderWindow {
         .detach();
     }
 
-    fn render_slot(&self, kind: SlotKind, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_file(&self, kind: SlotKind, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (name, summary) = match self.slot(kind) {
-            Some(slot) => (
-                file_name(&slot.path),
-                match &slot.summary {
-                    None => div().child("Reading…").text_color(theme.muted_foreground),
-                    Some(Ok(s)) => div().child(s.clone()).text_color(theme.muted_foreground),
-                    Some(Err(e)) => div().child(e.clone()).text_color(theme.danger),
-                },
-            ),
-            None if enabled => ("Drop a file here".to_string(), div()),
-            None => ("Not used by this output format".to_string(), div()),
+        let slot = self.slot(kind);
+        let (name, name_color) = match slot {
+            Some(slot) => (file_name(&slot.path), theme.foreground),
+            None => (kind.placeholder().to_string(), theme.muted_foreground),
         };
+        let summary = slot.map(|s| match &s.summary {
+            None => ("Reading…".to_string(), theme.muted_foreground),
+            Some(Ok(text)) => (text.clone(), theme.muted_foreground),
+            Some(Err(e)) => (e.clone(), theme.danger),
+        });
         let id = kind.label();
-        let slot = v_flex()
+        let field = h_flex()
             .id(id)
-            .gap_1()
-            .p_3()
-            .rounded_md()
+            .flex_1()
+            .min_w_0()
+            .h(px(28.))
+            .px_2()
+            .rounded_sm()
             .border_1()
             .border_color(theme.border)
-            .bg(theme.secondary)
-            .child(div().text_xs().text_color(theme.muted_foreground).child(kind.label()))
-            .child(div().font_weight(FontWeight::MEDIUM).child(name))
-            .child(summary.text_xs())
+            .bg(theme.background)
+            .text_sm()
+            .text_color(name_color)
+            .child(div().truncate().child(name));
+        let field = match enabled {
+            true => field
+                .drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(rgb(ACCENT)))
+                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| this.set_slot(kind, paths.paths().first().cloned(), cx))),
+            false => field,
+        };
+        let control = v_flex()
+            .gap_1()
             .child(
                 h_flex()
                     .gap_2()
-                    .pt_1()
+                    .child(field)
+                    .when(slot.is_some(), |row| {
+                        row.child(
+                            Button::new((id, 1usize))
+                                .label("✕")
+                                .ghost()
+                                .small()
+                                .disabled(!enabled)
+                                .on_click(cx.listener(move |this, _, _, cx| this.set_slot(kind, None, cx))),
+                        )
+                    })
                     .child(
                         Button::new((id, 0usize))
-                            .label("Browse…")
+                            .label("Load")
                             .small()
                             .disabled(!enabled)
                             .on_click(cx.listener(move |this, _, _, cx| this.browse(kind, cx))),
-                    )
-                    .child(
-                        Button::new((id, 1usize))
-                            .label("Clear")
-                            .ghost()
-                            .small()
-                            .disabled(!enabled || self.slot(kind).is_none())
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_slot(kind, None, cx))),
                     ),
-            );
-        match enabled {
-            true => slot
-                .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
-                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                    this.set_slot(kind, paths.paths().first().cloned(), cx);
-                })),
-            false => slot.opacity(0.4),
-        }
+            )
+            .children(summary.map(|(text, color)| div().text_xs().text_color(color).child(text)));
+        row(kind.label(), control)
     }
 
     fn render_angle(&self, label: &'static str, slider: &Entity<SliderState>, enabled: bool, cx: &App) -> impl IntoElement {
-        h_flex()
-            .gap_3()
-            .child(div().w(px(48.)).text_color(cx.theme().muted_foreground).child(label))
-            .child(div().flex_1().child(Slider::new(slider).disabled(!enabled)))
-            .child(div().w(px(48.)).text_right().child(format!("{:.0}°", self.angle(slider, cx))))
+        row(
+            label,
+            h_flex()
+                .gap_3()
+                .child(div().flex_1().child(Slider::new(slider).disabled(!enabled)))
+                .child(div().w(px(44.)).text_right().text_sm().text_color(rgb(ACCENT)).child(format!("{:.0}°", self.angle(slider, cx)))),
+        )
     }
 
-    fn render_audio(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_video = self.selected_target(cx).has_video();
-        v_flex()
-            .w(px(320.))
-            .flex_shrink_0()
-            .gap_3()
-            .p_4()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .child(section_title("Output format", cx))
-            .child(div().child(Select::new(&self.target)))
-            .child(section_title("Spatial audio", cx))
-            .child(v_flex().gap_1().child(caption("Format", cx)).child(Select::new(&self.layout)))
-            .child(self.render_slot(SlotKind::Spatial, true, cx))
-            .child(section_title("Head-locked stereo", cx))
-            .child(self.render_slot(SlotKind::HeadLocked, has_video, cx))
-    }
-
-    fn render_video(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_video = self.selected_target(cx).has_video();
-        let view = v_flex()
-            .gap_4()
-            .child(section_title("Initial view", cx))
-            .child(self.render_angle("Yaw", &self.yaw, has_video, cx))
-            .child(self.render_angle("Pitch", &self.pitch, has_video, cx))
-            .child(self.render_angle("Roll", &self.roll, has_video, cx));
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_3()
-            .p_4()
-            .child(section_title("Video", cx))
-            .child(v_flex().gap_1().child(caption("Video layout", cx)).child(Select::new(&self.stereo).disabled(!has_video)))
-            .child(self.render_slot(SlotKind::Video, has_video, cx))
-            .child(if has_video { view } else { view.opacity(0.4) })
-    }
-
-    fn render_output(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let target = self.selected_target(cx);
+        let has_video = target.has_video();
         let conversion = match &self.check {
             Some(Ok(Check { layout: Some(layout), resampled, .. })) => {
-                let head_locked = if target.has_video() && self.head_locked.is_some() { " + head-locked stereo on ch 5–6" } else { "" };
+                let head_locked = if has_video && self.head_locked.is_some() { " + head-locked stereo on ch 5–6" } else { "" };
                 let resampled = if *resampled { ", resampled to 48 kHz" } else { "" };
                 format!("{} → {}{head_locked}, 24-bit PCM{resampled}", layout.name(), target.name())
             }
@@ -419,37 +398,31 @@ impl EncoderWindow {
         };
         let output = self.output(cx).map_or("Not set".into(), |p| p.display().to_string());
         v_flex()
-            .w(px(340.))
-            .flex_shrink_0()
-            .gap_4()
-            .p_4()
-            .border_l_1()
-            .border_color(cx.theme().border)
-            .child(section_title("Output", cx))
+            .child(section("Output format", true, cx).child(row("Select format", Select::new(&self.target).small())))
             .child(
-                v_flex()
-                    .gap_1()
-                    .child(caption("Save as", cx))
-                    .child(div().text_sm().child(output))
-                    .child(Button::new("save-as").label("Choose…").small().on_click(cx.listener(|this, _, _, cx| this.browse_output(cx)))),
+                section("Spatial audio", true, cx)
+                    .child(row("Select format", Select::new(&self.layout).small()))
+                    .child(self.render_file(SlotKind::Spatial, true, cx)),
+            )
+            .child(section("Head-locked stereo (optional)", has_video, cx).child(self.render_file(SlotKind::HeadLocked, has_video, cx)))
+            .child(
+                section("Video", has_video, cx)
+                    .child(row("Video layout", Select::new(&self.stereo).small().disabled(!has_video)))
+                    .child(self.render_file(SlotKind::Video, has_video, cx))
+                    .child(self.render_angle("Initial yaw", &self.yaw, has_video, cx))
+                    .child(self.render_angle("Initial pitch", &self.pitch, has_video, cx))
+                    .child(self.render_angle("Initial roll", &self.roll, has_video, cx)),
             )
             .child(
-                v_flex()
-                    .gap_1()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(caption("Conversion", cx))
-                    .child(conversion),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("encode")
-                    .label("Encode  ⌘E")
-                    .primary()
-                    .disabled(!self.can_encode())
-                    .on_click(cx.listener(|this, _, window, cx| this.encode(&Encode, window, cx))),
+                section("Output", true, cx)
+                    .child(row(
+                        "Save as",
+                        h_flex()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().text_sm().truncate().child(output))
+                            .child(Button::new("save-as").label("Choose…").small().on_click(cx.listener(|this, _, _, cx| this.browse_output(cx)))),
+                    ))
+                    .child(row("Conversion", div().text_sm().text_color(cx.theme().muted_foreground).child(conversion))),
             )
     }
 
@@ -472,7 +445,7 @@ impl EncoderWindow {
             .gap_4()
             .p_8()
             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(stage))
-            .child(div().w(px(560.)).child(bar))
+            .child(div().w_full().child(bar))
             .child(div().text_color(cx.theme().muted_foreground).child(percent.map_or(String::new(), |p| format!("{p:.0} %"))))
             .child(Button::new("cancel").label("Cancel  ⌘.").danger().on_click(cx.listener(|this, _, window, cx| this.cancel(&Cancel, window, cx))))
     }
@@ -497,14 +470,21 @@ impl EncoderWindow {
             None => {}
         }
         v_flex()
-            .gap_1()
+            .gap_3()
             .px_4()
-            .py_2()
-            .min_h(px(44.))
+            .py_3()
             .border_t_1()
             .border_color(theme.border)
-            .text_sm()
-            .children(lines.into_iter().map(|(color, text)| div().text_color(color).child(text)))
+            .child(v_flex().gap_1().min_h(px(20.)).text_sm().children(lines.into_iter().map(|(color, text)| div().text_color(color).child(text))))
+            .when(self.encoding.is_none(), |footer| {
+                footer.child(
+                    Button::new("encode")
+                        .label("Encode  ⌘E")
+                        .primary()
+                        .disabled(!self.can_encode())
+                        .on_click(cx.listener(|this, _, window, cx| this.encode(&Encode, window, cx))),
+                )
+            })
     }
 }
 
@@ -512,13 +492,7 @@ impl Render for EncoderWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.encoding {
             Some(encoding) => self.render_encoding(encoding, cx).into_any_element(),
-            None => h_flex()
-                .flex_1()
-                .items_stretch()
-                .child(self.render_audio(cx))
-                .child(self.render_video(cx))
-                .child(self.render_output(cx))
-                .into_any_element(),
+            None => div().id("form").flex_1().overflow_y_scroll().child(self.render_form(cx)).into_any_element(),
         };
         v_flex()
             .key_context("Encoder")
@@ -534,12 +508,27 @@ impl Render for EncoderWindow {
     }
 }
 
-fn section_title(text: &'static str, cx: &App) -> impl IntoElement {
-    div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(cx.theme().muted_foreground).child(text.to_uppercase())
+fn section(title: &'static str, enabled: bool, cx: &App) -> Div {
+    let header = div()
+        .px_4()
+        .py_2()
+        .border_t_2()
+        .border_color(rgb(ACCENT))
+        .bg(cx.theme().secondary)
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .child(title.to_uppercase());
+    let section = v_flex().gap_3().pb_4().child(header);
+    if enabled { section } else { section.opacity(0.4) }
 }
 
-fn caption(text: &'static str, cx: &App) -> impl IntoElement {
-    div().text_xs().text_color(cx.theme().muted_foreground).child(text)
+fn row(label: &'static str, control: impl IntoElement) -> impl IntoElement {
+    h_flex()
+        .px_4()
+        .gap_4()
+        .items_start()
+        .child(div().w(px(150.)).flex_shrink_0().pt_1().text_sm().child(label))
+        .child(div().flex_1().min_w_0().child(control))
 }
 
 fn file_name(path: &Path) -> String {
@@ -549,6 +538,12 @@ fn file_name(path: &Path) -> String {
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
+    Theme::update(cx, |theme| {
+        let accent: Hsla = rgb(ACCENT).into();
+        (theme.button_primary, theme.button_primary_hover, theme.button_primary_active) = (accent, accent.opacity(0.85), accent.opacity(0.7));
+        theme.button_primary_foreground = white();
+        (theme.slider_bar, theme.slider_thumb, theme.progress_bar, theme.ring) = (accent, white(), accent, accent);
+    });
     cx.bind_keys([
         KeyBinding::new("cmd-e", Encode, None),
         KeyBinding::new("cmd-.", Cancel, None),
@@ -559,11 +554,11 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn open_window(cx: &mut App, on_open: impl FnOnce(&Entity<EncoderWindow>, &mut Window, &mut App) + 'static) -> Task<Result<WindowHandle<Root>>> {
-    let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
+    let bounds = Bounds::centered(None, size(px(640.), px(900.)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(1100.), px(720.))),
+            window_min_size: Some(size(px(560.), px(600.))),
             titlebar: Some(TitlebarOptions { title: Some("Spatial360".into()), ..Default::default() }),
             ..Default::default()
         },

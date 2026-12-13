@@ -86,27 +86,30 @@ reticle must move the same way. Verify against a YouTube upload.
 
 ## 5. User interface (GPUI)
 
-One window, three columns, minimum 1100×720. The flow follows the FB360
-Encoder: the output format is chosen first and decides which sections are
-active; sections a target does not use are dimmed and ignored, their files kept.
+One window, one scrolling column, 640×900 (minimum 560×600), laid out like the
+FB360 Encoder: stacked sections, each with an uppercase header band and an accent
+rule, and rows with the label on the left and the control on the right. The
+output format is chosen first and decides which sections are active; sections a
+target does not use are dimmed and ignored, their files kept. No FB360 logo or
+wordmark.
 
-- **Audio (left):** output format picker, then spatial audio (format picker,
-  file slot), then head-locked stereo (file slot, video targets only). Each slot
-  is a drop target with Browse and Clear and a format summary.
-- **Video (centre):** video layout picker (Monoscopic / Top-Bottom /
-  Left-Right Stereoscopic), video file slot, initial view (yaw, pitch, roll).
-  M4 adds a static single-eye frame with an initial-view reticle.
-- **Output (right):**
-  - output path, named after the inputs (`<video>_360.mov`,
-    `<spatial>_ambix.wav`…) until Choose… sets one; the extension follows the
-    target;
-  - conversion line: input layout → target, head-locked, resampling;
-  - Encode, disabled while any error stands.
+- **Output format:** format picker.
+- **Spatial audio:** format picker, file row.
+- **Head-locked stereo (optional):** file row, video targets only.
+- **Video:** video layout picker (Monoscopic / Top-Bottom / Left-Right
+  Stereoscopic), file row, initial yaw / pitch / roll sliders. M4 adds a static
+  single-eye frame with an initial-view reticle.
+- **Output:** save path, named after the inputs (`<video>_360.mov`,
+  `<spatial>_ambix.wav`…) until Choose… sets one; conversion line (input layout
+  → target, head-locked, resampling).
+
+A file row is a drop field ("Drop or load wav file") with Load, and ✕ once set,
+plus a format summary under it.
 
 Departures from FB360: head-locked stereo stays available for YouTube (6 ch
 `SA3D`, which FB360 greyed out); no Focus (it only applies to the Meta 360
 target, deferred to M0); no "From Pro Tools" (its transform is undocumented).
-- **Footer:** validation messages and a summary of what will be written.
+- **Footer:** validation messages, then a full-width Encode button.
 - **While encoding:** the window shows the encoding view. Stages are probe →
   convert audio → mux → inject metadata → verify, with a progress bar, ETA,
   a log, and Cancel.
