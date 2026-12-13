@@ -1,0 +1,10 @@
+[package]
+name = "spatial360"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+spatial360-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
