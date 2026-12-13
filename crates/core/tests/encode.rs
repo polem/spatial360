@@ -56,6 +56,14 @@ fn magnitude(signal: &[f32], freq: f64) -> f64 {
     (s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt()
 }
 
+/// For each channel, the candidate frequency with the most energy.
+fn dominant(channels: &[Vec<f32>], candidates: &[u32]) -> Vec<u32> {
+    channels
+        .iter()
+        .map(|ch| *candidates.iter().max_by(|a, b| magnitude(ch, **a as f64).total_cmp(&magnitude(ch, **b as f64))).unwrap())
+        .collect()
+}
+
 fn job(dir: &Path, spatial: PathBuf, layout: Layout, video: PathBuf) -> Job {
     Job {
         spatial,
@@ -77,17 +85,13 @@ fn fuma_input_is_reordered_to_acn_with_w_raised_3_db() {
     encode(&job, |_| {}).unwrap();
 
     let out = channel_samples(&job.output, 4);
-    let dominant: Vec<u32> = out
-        .iter()
-        .map(|ch| *[200, 400, 800, 1600].iter().max_by(|a, b| magnitude(ch, **a as f64).total_cmp(&magnitude(ch, **b as f64))).unwrap())
-        .collect();
-    assert_eq!(dominant, [200, 800, 1600, 400]); // W Y Z X
+    assert_eq!(dominant(&out, &[200, 400, 800, 1600]), [200, 800, 1600, 400]); // W Y Z X
     let w_gain = magnitude(&out[0], 200.0) / magnitude(&out[1], 800.0);
     assert!((w_gain - 2f64.sqrt()).abs() < 0.02, "W gain {w_gain}");
 }
 
 #[test]
-fn head_locked_top_bottom_job_writes_metadata_ffprobe_understands() {
+fn head_locked_top_bottom_job_keeps_channel_order_and_writes_metadata_ffprobe_understands() {
     let dir = tempfile::tempdir().unwrap();
     let mut job = job(
         dir.path(),
@@ -101,6 +105,8 @@ fn head_locked_top_bottom_job_writes_metadata_ffprobe_understands() {
 
     encode(&job, |_| {}).unwrap();
 
+    let out = channel_samples(&job.output, 6);
+    assert_eq!(dominant(&out, &[100, 200, 300, 400, 1000, 1100]), [100, 200, 300, 400, 1000, 1100]);
     let found = inspect(&job.output).unwrap();
     assert_eq!(found.stereo, Some(StereoMode::TopBottom));
     assert_eq!(found.initial_view, Some(InitialView { yaw: 90.0, pitch: 0.0, roll: 0.0 }));
@@ -124,4 +130,18 @@ fn layout_that_does_not_match_the_channel_count_is_rejected() {
 
     assert_eq!(issues[0].message, "spatial audio has 4 channels, ambiX 2nd order expects 9");
     assert!(!job.output.exists());
+}
+
+#[test]
+fn encoding_the_same_job_twice_gives_identical_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
+    let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "1024x512"));
+
+    encode(&job, |_| {}).unwrap();
+    let first = std::fs::read(&job.output).unwrap();
+    job.output = dir.path().join("again.mov");
+    encode(&job, |_| {}).unwrap();
+
+    assert!(first == std::fs::read(&job.output).unwrap());
 }

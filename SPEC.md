@@ -166,3 +166,6 @@ crates/
   CLI, and rejects ambisonic channel layouts in filters. We write all the
   boxes; ffprobe reads our `st3d`/`sv3d` back as side data.
 - Linux external drag-and-drop in GPUI.
+- V1 `InitialViewHeadingDegrees` sign vs V2 `pose_yaw` (counter-clockwise):
+  the V1 RFC only shows a −180…180 diagram. We write V1 heading = V2 yaw
+  until a player test says otherwise.
