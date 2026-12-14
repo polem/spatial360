@@ -78,11 +78,7 @@ impl Look {
     }
 
     fn caption_size(self) -> Pixels {
-        px(match self {
-            Look::Mac => 11.,
-            Look::Windows => 12.,
-            Look::Gnome => 13.,
-        })
+        self.text_size() - px(2.)
     }
 
     fn choose(self) -> &'static str {
@@ -212,11 +208,9 @@ pub struct EncoderWindow {
     check: Option<Result<Check, String>>,
     check_generation: u64,
     encoding: Option<Encoding>,
-    /// The finished file and its size.
     outcome: Option<Result<(PathBuf, u64), String>>,
-    /// Where ffmpeg runs from, looked up when the window opens and when the user picks a folder;
-    /// `None` inside means not found. The outer `None` means ffmpeg is bundled.
-    tools: Option<Option<PathBuf>>,
+    /// Looked up when the window opens and when the user picks a folder, not on every frame.
+    tool_dir: Option<PathBuf>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -284,7 +278,7 @@ impl EncoderWindow {
             check_generation: 0,
             encoding: None,
             outcome: None,
-            tools: (!tools_bundled()).then(tool_dir),
+            tool_dir: tool_dir(),
             _subscriptions: subscriptions,
         }
     }
@@ -306,23 +300,26 @@ impl EncoderWindow {
     }
 
     pub fn set_slot(&mut self, kind: SlotKind, path: Option<PathBuf>, cx: &mut Context<Self>) {
-        *self.slot_mut(kind) = path.clone().map(|path| Slot { path, summary: None });
-        if let Some(path) = path {
-            let probe = path.clone();
-            let summary = cx.background_spawn(async move { describe(&probe).map_err(|e| e.to_string()) });
-            cx.spawn(async move |this, cx| {
-                let summary = summary.await;
-                this.update(cx, |this, cx| {
-                    if let Some(slot) = this.slot_mut(kind).as_mut().filter(|s| s.path == path) {
-                        slot.summary = Some(summary);
-                        cx.notify();
-                    }
-                })
-            })
-            .detach();
-        }
+        *self.slot_mut(kind) = path.map(|path| Slot { path, summary: None });
+        self.describe(kind, cx);
         self.outcome = None;
         self.recheck(cx);
+    }
+
+    fn describe(&mut self, kind: SlotKind, cx: &mut Context<Self>) {
+        let Some(path) = self.slot(kind).map(|slot| slot.path.clone()) else { return };
+        let probe = path.clone();
+        let summary = cx.background_spawn(async move { describe(&probe).map_err(|e| e.to_string()) });
+        cx.spawn(async move |this, cx| {
+            let summary = summary.await;
+            this.update(cx, |this, cx| {
+                if let Some(slot) = this.slot_mut(kind).as_mut().filter(|s| s.path == path) {
+                    slot.summary = Some(summary);
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
     }
 
     fn angle(&self, slider: &Entity<SliderState>, cx: &App) -> f64 {
@@ -490,19 +487,13 @@ impl EncoderWindow {
             let Some(picked) = paths.into_iter().next() else { return };
             let dir = if picked.is_file() { picked.parent().map(Path::to_path_buf).unwrap_or(picked) } else { picked };
             this.update(cx, |this, cx| {
-                let saved = save_tool_dir(&dir);
+                this.outcome = save_tool_dir(&dir).err().map(|e| Err(format!("Cannot save the ffmpeg folder: {e}")));
                 set_tool_dir(Some(dir));
-                this.tools = Some(tool_dir());
+                this.tool_dir = tool_dir();
                 for kind in [SlotKind::Spatial, SlotKind::HeadLocked, SlotKind::Video] {
-                    let path = this.slot(kind).map(|slot| slot.path.clone());
-                    if path.is_some() {
-                        this.set_slot(kind, path, cx);
-                    }
+                    this.describe(kind, cx);
                 }
                 this.recheck(cx);
-                if let Err(e) = saved {
-                    this.outcome = Some(Err(format!("Cannot save the ffmpeg folder: {e}")));
-                }
             })
             .ok();
         })
@@ -736,9 +727,7 @@ impl EncoderWindow {
                     )
                     .child(self.issues(Field::Output, look, palette)),
             ))
-            .when_some(self.tools.as_ref(), |form, found| {
-                form.child(group("Tools", card().child(self.render_tools(found.as_deref(), look, palette, cx))))
-            })
+            .when(!tools_bundled(), |form| form.child(group("Tools", card().child(self.render_tools(self.tool_dir.as_deref(), look, palette, cx)))))
     }
 
     fn render_bar(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {

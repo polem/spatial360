@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 
 static TOOL_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
 
@@ -17,7 +17,8 @@ fn file_name(name: &str) -> String {
 }
 
 fn exe_dir() -> Option<PathBuf> {
-    Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| Some(std::env::current_exe().ok()?.parent()?.to_path_buf())).clone()
 }
 
 /// Release builds that bundle ffmpeg ship it next to the executable.

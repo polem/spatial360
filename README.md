@@ -1,3 +1,5 @@
+<img src="assets/icon.png" width="96" alt="Spatial360 icon">
+
 # Spatial360
 
 Package spatial audio for 360° video. A desktop app and a CLI in Rust, with a
@@ -42,12 +44,12 @@ Pick an output format first; the sections it does not use collapse to one line.
 ## Install
 
 Download the archive for your system from
-[Releases](https://github.com/polem/spatial360/releases). The plain archives
-bundle static `ffmpeg` and `ffprobe` builds. The `-no-ffmpeg` archives use your
+[Releases](https://github.com/polem/spatial360/releases). The plain downloads
+bundle static `ffmpeg` and `ffprobe` builds. The `-no-ffmpeg` downloads use your
 own ffmpeg: the app looks in your `PATH` and the usual install folders (Homebrew),
 or in the folder you choose under **Tools**; the CLI takes `--ffmpeg-dir`.
 
-- **macOS 12+ (Apple Silicon):** unzip and move `Spatial360.app` to
+- **macOS 12+ (Apple Silicon):** open the DMG and drag `Spatial360.app` to
   Applications. The app is not notarized, so macOS blocks it the first time.
   Open **System Settings → Privacy & Security** and click **Open Anyway**.
 - **Windows:** unzip and run `Spatial360.exe`. If SmartScreen warns about it,
@@ -88,7 +90,7 @@ cargo test -p spatial360-core        # integration tests, use ffmpeg
 - **Linux build dependencies:** see the apt list in
   `.github/workflows/release.yml`.
 - **macOS bundle:** `scripts/bundle-macos.sh [dir with ffmpeg and ffprobe]`
-  builds `Spatial360.app`, with or without ffmpeg.
+  builds `Spatial360.app` and a DMG, with or without ffmpeg.
 - **Releases:** pushing a `v*` tag builds macOS, Linux and Windows archives, with
   and without ffmpeg, and publishes them on GitHub.
 - **Screenshots:** `cargo run -p spatial360-app --example screenshot` renders

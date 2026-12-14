@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds target/dist/Spatial360.app and its zip, bundling static ffmpeg/ffprobe when given their folder.
+# Builds target/dist/Spatial360.app and Spatial360.dmg, bundling static ffmpeg/ffprobe when given their folder.
 # Usage: scripts/bundle-macos.sh [dir holding static ffmpeg and ffprobe]
 set -euo pipefail
 ffmpeg_dir=${1:-}
@@ -10,7 +10,8 @@ cargo build --release -p spatial360-app
 
 app=target/dist/Spatial360.app
 rm -rf target/dist
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp assets/AppIcon.icns "$app/Contents/Resources/"
 cp target/release/spatial360-app "$app/Contents/MacOS/Spatial360"
 if [ -n "$ffmpeg_dir" ]; then
   cp "$ffmpeg_dir/ffmpeg" "$ffmpeg_dir/ffprobe" "$app/Contents/MacOS/"
@@ -24,6 +25,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Spatial360</string>
   <key>CFBundleIdentifier</key><string>org.spatial360.Spatial360</string>
   <key>CFBundleExecutable</key><string>Spatial360</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
@@ -37,5 +39,9 @@ PLIST
 # Bundled ffmpeg/ffprobe keep their own signatures.
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-ditto -c -k --keepParent "$app" target/dist/Spatial360.zip
+mkdir target/dist/dmg
+cp -R "$app" target/dist/dmg/
+ln -s /Applications target/dist/dmg/Applications
+hdiutil create -quiet -volname Spatial360 -srcfolder target/dist/dmg -fs HFS+ -format UDZO target/dist/Spatial360.dmg
+rm -rf target/dist/dmg
 ls -lh target/dist

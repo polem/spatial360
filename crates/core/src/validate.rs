@@ -77,7 +77,7 @@ pub fn validate(job: &Job, layout: Option<Layout>, spatial: &Media, head_locked:
 
     if !job.target.has_video() {
         if job.video.is_some() || job.head_locked.is_some() {
-            issues.push(error(Field::Output, format!("{} takes no video or head-locked audio", job.target.name())));
+            issues.push(error(Field::Video, format!("{} takes no video or head-locked audio", job.target.name())));
         }
         return issues;
     }
