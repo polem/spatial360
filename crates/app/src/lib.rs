@@ -8,13 +8,14 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::progress::Progress as ProgressBar;
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, Disableable, IndexPath, Root, Sizable, Theme, ThemeMode, h_flex, v_flex};
 use spatial360_core::{
-    Check, Error, Field, InitialView, Job, LAYOUTS, Progress, STEREO_MODES, Severity, StereoMode, TARGETS, Target, check, describe,
-    encode, set_tool_dir, tool_dir, tools_bundled,
+    Check, Error, Field, InitialView, Job, LAYOUTS, Layout, Progress, Role, STEREO_MODES, Severity, StereoMode, TARGETS, Target, check,
+    describe, encode, set_tool_dir, sort_inputs, tool_dir,
 };
 
-actions!(spatial360, [Encode, Cancel, OpenSpatial, OpenVideo, Quit]);
+actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, Quit]);
 
 #[cfg(any(target_os = "macos", windows))]
 mod native_menu;
@@ -70,6 +71,13 @@ impl Look {
         })
     }
 
+    fn window_height(self) -> Pixels {
+        px(match self {
+            Look::Mac => 720.,
+            Look::Windows | Look::Gnome => 800.,
+        })
+    }
+
     fn row_height(self) -> Pixels {
         px(match self {
             Look::Mac => 40.,
@@ -93,6 +101,13 @@ impl Look {
         match self {
             Look::Windows => "Browse…",
             Look::Mac | Look::Gnome => "Choose…",
+        }
+    }
+
+    fn change(self) -> &'static str {
+        match self {
+            Look::Windows => "Browse…",
+            Look::Mac | Look::Gnome => "Change…",
         }
     }
 
@@ -128,8 +143,7 @@ struct Palette {
     muted: Hsla,
     warning: Hsla,
     danger: Hsla,
-    success: Hsla,
-    success_border: Hsla,
+    success_mark: Hsla,
 }
 
 impl Palette {
@@ -150,8 +164,7 @@ impl Palette {
             muted: hex(0x6E6E73, 0x98989D),
             warning: hex(0x9A5B00, 0xF0B45A),
             danger: theme.danger,
-            success: hex(0xE7F5EB, 0x1F3B26),
-            success_border: hex(0xB7DFC3, 0x2E5A39),
+            success_mark: hex(0x1F9D47, 0x32D15D),
         }
     }
 }
@@ -161,6 +174,16 @@ pub enum SlotKind {
     Spatial,
     HeadLocked,
     Video,
+}
+
+impl From<Role> for SlotKind {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::Spatial => SlotKind::Spatial,
+            Role::HeadLocked => SlotKind::HeadLocked,
+            Role::Video => SlotKind::Video,
+        }
+    }
 }
 
 impl SlotKind {
@@ -217,9 +240,10 @@ pub struct EncoderWindow {
     check_generation: u64,
     encoding: Option<Encoding>,
     outcome: Option<Result<(PathBuf, u64), String>>,
+    /// What the last drop added and left out.
+    notice: Option<String>,
     /// Looked up when the window opens and when the user picks a folder, not on every frame.
     tool_dir: Option<PathBuf>,
-    tools_bundled: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -248,7 +272,7 @@ fn angle_slider(cx: &mut App, limit: f32) -> Entity<SliderState> {
 impl EncoderWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let target = choice(TARGETS.map(Target::name), window, cx);
-        let layout = choice(["Detect from channel count"].into_iter().chain(LAYOUTS.map(|l| l.name())), window, cx);
+        let layout = choice(["Automatic"].into_iter().chain(LAYOUTS.map(|l| l.name())), window, cx);
         let stereo = choice(STEREO_MODES.map(stereo_label), window, cx);
         let (yaw, pitch, roll) = (angle_slider(cx, 180.), angle_slider(cx, 90.), angle_slider(cx, 180.));
         let mut subscriptions: Vec<_> = [&target, &layout, &stereo]
@@ -288,8 +312,8 @@ impl EncoderWindow {
             check_generation: 0,
             encoding: None,
             outcome: None,
+            notice: None,
             tool_dir: tool_dir(),
-            tools_bundled: tools_bundled(),
             _subscriptions: subscriptions,
         }
     }
@@ -315,6 +339,27 @@ impl EncoderWindow {
         self.describe(kind, cx);
         self.outcome = None;
         self.recheck(cx);
+    }
+
+    fn add_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let sorted = cx.background_spawn(async move { sort_inputs(&paths) });
+        cx.spawn(async move |this, cx| {
+            let sorted = sorted.await;
+            this.update(cx, |this, cx| {
+                for (role, path) in &sorted.placed {
+                    this.set_slot((*role).into(), Some(path.clone()), cx);
+                }
+                let unused = sorted.unused.iter().map(|(path, reason)| format!("{} not used: {reason}.", file_name(path)));
+                let added = match sorted.placed.len() {
+                    0 => None,
+                    n => Some(format!("Added {}.", plural(n, "file"))),
+                };
+                let lines: Vec<String> = added.into_iter().chain(unused).collect();
+                this.notice = (sorted.placed.len() > 1 || !sorted.unused.is_empty()).then(|| lines.join(" "));
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     fn describe(&mut self, kind: SlotKind, cx: &mut Context<Self>) {
@@ -424,6 +469,7 @@ impl EncoderWindow {
         });
         self.encoding = Some(Encoding { progress: Progress::Probe, cancel });
         self.outcome = None;
+        self.notice = None;
         cx.spawn(async move |this, cx| {
             while let Ok(progress) = rx.recv().await {
                 this.update(cx, |this, cx| {
@@ -454,13 +500,14 @@ impl EncoderWindow {
         }
     }
 
-    fn encode_another(&mut self, cx: &mut Context<Self>) {
-        for kind in [SlotKind::Spatial, SlotKind::HeadLocked, SlotKind::Video] {
-            *self.slot_mut(kind) = None;
-        }
-        self.chosen_output = None;
-        self.outcome = None;
-        self.recheck(cx);
+    fn browse_files(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                this.update(cx, |this, cx| this.add_files(paths, cx)).ok();
+            }
+        })
+        .detach();
     }
 
     fn browse(&mut self, kind: SlotKind, cx: &mut Context<Self>) {
@@ -511,24 +558,51 @@ impl EncoderWindow {
         .detach();
     }
 
-    fn render_tools(&self, found: Option<&Path>, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let (detail, color) = match found {
-            Some(dir) => (dir.display().to_string(), palette.muted),
-            None => ("Not found · install ffmpeg, or choose the folder that holds ffmpeg and ffprobe".to_string(), palette.danger),
-        };
-        h_flex()
-            .min_h(look.row_height())
-            .px_3()
-            .py_1p5()
-            .gap_3()
-            .child(titled("ffmpeg and ffprobe".into(), detail, color, look))
-            .child(
-                Button::new("tool-dir")
-                    .label(look.choose())
-                    .small()
-                    .disabled(self.encoding.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.choose_tool_dir(cx))),
-            )
+    fn render_tools_banner(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.tool_dir.is_some() {
+            return None;
+        }
+        Some(
+            h_flex()
+                .p_3()
+                .gap_3()
+                .rounded(look.radius())
+                .border_1()
+                .border_color(palette.warning)
+                .bg(palette.card)
+                .child(titled(
+                    "ffmpeg not found".into(),
+                    "Install ffmpeg, or locate the folder that holds ffmpeg and ffprobe.".into(),
+                    palette.muted,
+                    look,
+                ))
+                .child(
+                    Button::new("tool-dir")
+                        .label("Locate…")
+                        .small()
+                        .disabled(self.encoding.is_some())
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_tool_dir(cx))),
+                ),
+        )
+    }
+
+    fn render_notice(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let notice = self.notice.clone()?;
+        Some(
+            h_flex()
+                .px_3()
+                .py_2()
+                .gap_3()
+                .rounded(look.radius())
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.card)
+                .child(div().flex_1().min_w_0().text_size(look.caption_size()).child(notice))
+                .child(Button::new("dismiss").label("✕").ghost().xsmall().tooltip("Dismiss").on_click(cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                }))),
+        )
     }
 
     fn issues(&self, field: Field, look: Look, palette: &Palette) -> impl IntoElement {
@@ -541,7 +615,7 @@ impl EncoderWindow {
                 Severity::Error => ("✕", palette.danger),
                 Severity::Warning => ("⚠", palette.warning),
             };
-            div().px_3().pb_2().text_size(look.caption_size()).text_color(color).child(format!("{mark}  {}", capitalize(&issue.message)))
+            caption(format!("{mark}  {}", capitalize(&issue.message)), color, look)
         }))
     }
 
@@ -558,14 +632,10 @@ impl EncoderWindow {
         };
         let id = kind.label();
         let row = h_flex()
-            .id(id)
             .min_h(look.row_height())
             .px_3()
             .py_1p5()
             .gap_3()
-            .border_1()
-            .border_color(transparent_black())
-            .rounded(look.radius())
             .child(titled(title, subtitle, subtitle_color, look))
             .when(slot.is_some(), |row| {
                 row.child(
@@ -585,12 +655,6 @@ impl EncoderWindow {
                     .disabled(locked)
                     .on_click(cx.listener(move |this, _, _, cx| this.browse(kind, cx))),
             );
-        let row = match locked {
-            true => row,
-            false => row
-                .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().button_primary))
-                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| this.set_slot(kind, paths.paths().first().cloned(), cx))),
-        };
         v_flex().child(row).child(self.issues(kind.field(), look, palette))
     }
 
@@ -607,34 +671,45 @@ impl EncoderWindow {
         .detach();
     }
 
-    fn render_choice(&self, label: &'static str, choice: &Choice, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `shown` replaces the selected name on the button, so "Automatic" can say what it detected.
+    fn render_choice(&self, label: &'static str, choice: &Choice, shown: SharedString, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let row = h_flex().min_h(look.row_height()).px_3().gap_3().child(div().flex_1().child(label));
         let locked = self.encoding.is_some();
         if !cfg!(any(target_os = "macos", windows)) || look == Look::Gnome {
-            return row.child(div().w(px(250.)).child(Select::new(&choice.state).small().disabled(locked)));
+            return row.child(div().w(px(260.)).child(Select::new(&choice.state).small().disabled(locked)));
         }
-        let (height, radius, chevron) = match look {
-            Look::Mac => (px(24.), px(6.), "⌃⌄"),
-            _ => (px(32.), px(4.), "⌄"),
+        let button = h_flex().id(label).px_2().gap_2().border_1().border_color(palette.border).bg(palette.card);
+        let button = match look {
+            Look::Mac => button.h(px(24.)).rounded(px(6.)).child(shown).child(div().text_size(look.caption_size()).text_color(palette.muted).child("⌃⌄")),
+            _ => button
+                .h(px(32.))
+                .min_w(px(220.))
+                .rounded(px(4.))
+                .child(div().flex_1().child(shown))
+                .child(div().text_size(look.caption_size()).text_color(palette.muted).child("⌄")),
         };
-        let button = h_flex()
-            .id(label)
-            .w(px(250.))
-            .h(height)
-            .px_2()
-            .gap_2()
-            .rounded(radius)
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.card)
-            .child(div().flex_1().min_w_0().truncate().child(choice.names[selected(choice, cx)].clone()))
-            .child(div().text_size(look.caption_size()).text_color(palette.muted).child(chevron));
         #[cfg(any(target_os = "macos", windows))]
         let button = {
             let choice = choice.clone();
             button.when(!locked, |button| button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.pop_up(choice.clone(), window, cx))))
         };
-        row.child(if locked { button.opacity(0.5) } else { button })
+        row.child(button)
+    }
+
+    fn render_layout(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let automatic = selected(&self.layout, cx) == 0;
+        let detected = match &self.check {
+            Some(Ok(Check { layout: Some(layout), .. })) if automatic => Some(*layout),
+            _ => None,
+        };
+        let shown = match detected {
+            Some(layout) => format!("Automatic ({})", short_name(layout)).into(),
+            None => self.layout.names[selected(&self.layout, cx)].clone(),
+        };
+        let guessed = matches!(detected, Some(Layout::AmbiX1 | Layout::AmbiX2));
+        v_flex()
+            .child(self.render_choice("Input layout", &self.layout, shown, look, palette, cx))
+            .when(guessed, |row| row.child(caption("Assumed ambiX (ACN/SN3D). Choose FuMa if the file is W-X-Y-Z.".into(), palette.muted, look)))
     }
 
     fn render_angle(&self, label: &'static str, slider: &Entity<SliderState>, look: Look, cx: &App) -> impl IntoElement {
@@ -643,25 +718,32 @@ impl EncoderWindow {
             .px_3()
             .gap_3()
             .child(div().flex_1().child(label))
-            .child(div().w(px(200.)).child(Slider::new(slider).disabled(self.encoding.is_some())))
+            .child(div().w(px(220.)).child(Slider::new(slider).disabled(self.encoding.is_some())))
             .child(div().w(px(44.)).text_right().text_size(look.caption_size()).child(format!("{:.0}°", self.angle(slider, cx))))
     }
 
     fn render_view(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let summary = format!("{:.0}° · {:.0}° · {:.0}°", self.angle(&self.yaw, cx), self.angle(&self.pitch, cx), self.angle(&self.roll, cx));
+        let view = InitialView { yaw: self.angle(&self.yaw, cx), pitch: self.angle(&self.pitch, cx), roll: self.angle(&self.roll, cx) };
+        let (open, closed) = match look {
+            Look::Mac => ("▾", "▸"),
+            _ => ("⌃", "⌄"),
+        };
+        let mark = div().text_color(palette.muted).child(if self.view_open { open } else { closed });
         let toggle = h_flex()
             .id("initial-view")
             .min_h(look.row_height())
             .px_3()
-            .gap_3()
+            .gap_2()
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.view_open = !this.view_open;
                 cx.notify();
-            }))
-            .child(div().flex_1().child("Initial view"))
-            .child(div().text_color(palette.muted).child(summary))
-            .child(div().text_color(palette.muted).child(if self.view_open { "▾" } else { "▸" }));
+            }));
+        let summary = div().text_color(palette.muted).child(view_summary(view));
+        let toggle = match look {
+            Look::Mac => toggle.child(mark).child(div().flex_1().child("Initial view")).child(summary),
+            _ => toggle.child(div().flex_1().child("Initial view")).child(summary).child(mark),
+        };
         v_flex()
             .child(toggle)
             .when(self.view_open, |view| {
@@ -673,30 +755,22 @@ impl EncoderWindow {
             .child(self.issues(Field::View, look, palette))
     }
 
-    fn render_outcome(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let outcome = self.outcome.as_ref()?;
-        let banner = v_flex().gap_2().p_3().rounded(look.radius()).border_1();
-        Some(match outcome {
-            Ok((path, size)) => {
-                let size = format_size(*size);
-                let reveal = path.clone();
-                banner
-                    .bg(palette.success)
-                    .border_color(palette.success_border)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("✓  {} is ready", file_name(path))))
-                    .child(div().text_size(look.caption_size()).text_color(palette.muted).child(format!("{size} · spatial metadata verified")))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(Button::new("reveal").label(look.reveal()).small().on_click(move |_, _, cx| cx.reveal_path(&reveal)))
-                            .child(Button::new("again").label("Encode another").ghost().small().on_click(cx.listener(|this, _, _, cx| this.encode_another(cx)))),
-                    )
-            }
-            Err(message) => banner
-                .border_color(palette.danger)
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(palette.danger).child("Encoding failed"))
-                .child(div().text_size(look.caption_size()).child(message.clone())),
-        })
+    fn output_detail(&self, output: Option<&Path>, target: Target) -> String {
+        let Some(path) = output else {
+            return match target.has_video() {
+                true => "Named after the video once it is added".into(),
+                false => "Named after the spatial audio once it is added".into(),
+            };
+        };
+        let folder = format!("In {}", path.parent().map(home_relative).unwrap_or_default());
+        let Some(Ok(Check { layout: Some(_), resampled, .. })) = &self.check else { return folder };
+        let channels = match target {
+            Target::BFormat(layout) => plural(layout.channels() as usize, "channel"),
+            Target::YouTube if self.head_locked.is_some() => "6 channels: 4 spatial + 2 head-locked".into(),
+            Target::YouTube => "4 channels".into(),
+        };
+        let resampled = if *resampled { ", resampled to 48 kHz" } else { "" };
+        format!("{folder} · {channels}{resampled}")
     }
 
     fn render_form(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -704,37 +778,47 @@ impl EncoderWindow {
         let card = || v_flex().bg(palette.card).border_1().border_color(palette.border).rounded(look.radius());
         let rule = || div().h(px(1.)).mx_3().bg(palette.border);
         let group = |title: &'static str, body: Div| v_flex().gap_1p5().child(div().pl_3().font_weight(FontWeight::SEMIBOLD).child(title)).child(body);
+        let format = card().child(self.render_choice("Output format", &self.target, target.name().into(), look, palette, cx));
+        let form = v_flex().gap_4().children(self.render_tools_banner(look, palette, cx)).children(self.render_notice(look, palette, cx)).child(format);
 
-        let mut audio = card().child(self.render_file(SlotKind::Spatial, look, palette, cx)).child(rule()).child(self.render_choice("Input layout", &self.layout, look, palette, cx));
+        if [SlotKind::Spatial, SlotKind::HeadLocked, SlotKind::Video].iter().all(|kind| self.slot(*kind).is_none()) {
+            let needs = match target.has_video() {
+                true => "An ambisonic WAV and a 360° video, plus a stereo WAV for narration or music if you have one.",
+                false => "An ambisonic WAV.",
+            };
+            return form.flex_1().child(
+                v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .text_center()
+                    .child(div().text_size(look.text_size() + px(4.)).font_weight(FontWeight::SEMIBOLD).child("Drop your files on this window"))
+                    .child(div().max_w(px(360.)).text_color(palette.muted).child(needs))
+                    .child(
+                        Button::new("open-files")
+                            .label("Choose Files…")
+                            .disabled(self.tool_dir.is_none())
+                            .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx))),
+                    ),
+            );
+        }
+
+        let mut audio = card().child(self.render_file(SlotKind::Spatial, look, palette, cx)).child(rule()).child(self.render_layout(look, palette, cx));
         if target.has_video() {
             audio = audio.child(rule()).child(self.render_file(SlotKind::HeadLocked, look, palette, cx));
         }
-
         let output = self.output(cx);
-        let output_detail = match (&output, &self.check) {
-            (Some(path), Some(Ok(Check { layout: Some(layout), resampled, .. }))) => {
-                let folder = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-                let head_locked = if target.has_video() && self.head_locked.is_some() { " + head-locked on ch 5–6" } else { "" };
-                let resampled = if *resampled { ", resampled to 48 kHz" } else { "" };
-                format!("{folder} · {} → {}{head_locked}, 24-bit PCM{resampled}", layout.name(), target.name())
-            }
-            (Some(path), _) => path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
-            (None, _) => "Named after your files once they are added".into(),
-        };
-        let output_name = output.as_deref().map_or("Not set".into(), file_name);
-
-        v_flex()
-            .gap_4()
-            .children(self.render_outcome(look, palette, cx))
-            .child(card().child(self.render_choice("Output format", &self.target, look, palette, cx)))
-            .child(group("Audio", audio))
+        let output_name = output.as_deref().map_or("Not set yet".into(), file_name);
+        let stereo_name = self.stereo.names[selected(&self.stereo, cx)].clone();
+        form.child(group("Audio", audio))
             .child(match target.has_video() {
                 true => group(
                     "Video",
                     card()
                         .child(self.render_file(SlotKind::Video, look, palette, cx))
                         .child(rule())
-                        .child(self.render_choice("Layout", &self.stereo, look, palette, cx))
+                        .child(self.render_choice("Layout", &self.stereo, stereo_name, look, palette, cx))
                         .child(rule())
                         .child(self.render_view(look, palette, cx)),
                 ),
@@ -742,14 +826,13 @@ impl EncoderWindow {
                     .p_3()
                     .rounded(look.radius())
                     .border_1()
-                    .border_dashed()
                     .border_color(palette.border)
                     .text_size(look.caption_size())
                     .text_color(palette.muted)
-                    .child("Video, head-locked stereo and initial view are not used by WAV output. Files you added stay loaded."),
+                    .child("Video and head-locked stereo are not part of a WAV file. Files you added stay loaded for when you switch back."),
             })
             .child(group(
-                "Output",
+                "Save as",
                 card()
                     .child(
                         h_flex()
@@ -757,10 +840,10 @@ impl EncoderWindow {
                             .px_3()
                             .py_1p5()
                             .gap_3()
-                            .child(titled(output_name, output_detail, palette.muted, look))
+                            .child(titled(output_name, self.output_detail(output.as_deref(), target), palette.muted, look))
                             .child(
                                 Button::new("save-as")
-                                    .label(look.choose())
+                                    .label(look.change())
                                     .small()
                                     .disabled(self.encoding.is_some())
                                     .on_click(cx.listener(|this, _, _, cx| this.browse_output(cx))),
@@ -768,7 +851,6 @@ impl EncoderWindow {
                     )
                     .child(self.issues(Field::Output, look, palette)),
             ))
-            .when(!self.tools_bundled, |form| form.child(group("Tools", card().child(self.render_tools(self.tool_dir.as_deref(), look, palette, cx)))))
     }
 
     fn render_bar(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -778,7 +860,7 @@ impl EncoderWindow {
                 Progress::Probe => ("Checking inputs", None),
                 Progress::Mux(f) => ("Converting audio", Some(f)),
                 Progress::Inject => ("Writing spatial metadata", None),
-                Progress::Verify => ("Verifying", None),
+                Progress::Verify => ("Checking the result", None),
             };
             let progress = ProgressBar::new("progress");
             let progress = match fraction {
@@ -795,12 +877,52 @@ impl EncoderWindow {
                         .on_click(cx.listener(|this, _, window, cx| this.cancel(&Cancel, window, cx))),
                 );
         }
+        let encode = Button::new("encode")
+            .label("Encode")
+            .primary()
+            .tooltip(format!("Encode ({})", look.encode_hint()))
+            .disabled(!self.can_encode())
+            .on_click(cx.listener(|this, _, window, cx| this.encode(&Encode, window, cx)));
+        match &self.outcome {
+            Some(Ok((path, size))) => {
+                let checked = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mov")) { " · spatial metadata checked" } else { "" };
+                let reveal = path.clone();
+                return bar
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(div().text_color(palette.success_mark).child("✓"))
+                            .child(titled(format!("{} is ready", file_name(path)), format!("{}{checked}", format_size(*size)), palette.muted, look)),
+                    )
+                    .child(Button::new("reveal").label(look.reveal()).on_click(move |_, _, cx| cx.reveal_path(&reveal)))
+                    .child(encode);
+            }
+            Some(Err(message)) => {
+                let full = message.clone();
+                return bar
+                    .child(
+                        div()
+                            .id("failure")
+                            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(look.caption_size())
+                            .text_color(palette.danger)
+                            .line_clamp(2)
+                            .child(format!("Encoding failed: {message}")),
+                    )
+                    .child(encode);
+            }
+            None => {}
+        }
         let (status, color) = match &self.check {
             Some(Ok(check)) => {
                 let errors = check.issues.iter().filter(|i| i.severity == Severity::Error).count();
                 let warnings = check.issues.len() - errors;
                 match (errors, warnings) {
-                    (0, 0) => (String::new(), palette.muted),
+                    (0, 0) => ("Ready to encode".into(), palette.muted),
                     (0, w) => (plural(w, "warning"), palette.warning),
                     (e, _) => (plural(e, "problem") + " to fix", palette.danger),
                 }
@@ -809,14 +931,7 @@ impl EncoderWindow {
             None if self.spatial.is_none() => ("Add spatial audio to start".into(), palette.muted),
             None => ("Add a video to start".into(), palette.muted),
         };
-        bar.child(div().flex_1().text_size(look.caption_size()).text_color(color).child(status)).child(
-            Button::new("encode")
-                .label("Encode")
-                .primary()
-                .tooltip(format!("Encode ({})", look.encode_hint()))
-                .disabled(!self.can_encode())
-                .on_click(cx.listener(|this, _, window, cx| this.encode(&Encode, window, cx))),
-        )
+        bar.child(div().flex_1().min_w_0().text_size(look.caption_size()).text_color(color).line_clamp(2).child(status)).child(encode)
     }
 }
 
@@ -824,21 +939,24 @@ impl Render for EncoderWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *cx.global::<Look>();
         let palette = Palette::new(look, cx);
-        v_flex()
+        let accent = cx.theme().button_primary;
+        let root = v_flex()
             .key_context("Encoder")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::encode))
             .on_action(cx.listener(Self::cancel))
-            .on_action(cx.listener(|this, _: &OpenSpatial, _, cx| this.browse(SlotKind::Spatial, cx)))
-            .on_action(cx.listener(|this, _: &OpenVideo, _, cx| this.browse(SlotKind::Video, cx)))
+            .on_action(cx.listener(|this, _: &OpenFiles, _, cx| this.browse_files(cx)))
+            .on_action(cx.listener(|this, _: &LocateTools, _, cx| this.choose_tool_dir(cx)))
             .size_full()
+            .border_2()
+            .border_color(transparent_black())
             .bg(palette.window)
             .text_color(cx.theme().foreground)
             .text_size(look.text_size())
             .when(look == Look::Mac, |window| {
                 window.child(
                     div()
-                        .h(px(52.))
+                        .h(px(50.))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -847,8 +965,51 @@ impl Render for EncoderWindow {
                         .child("Spatial360"),
                 )
             })
-            .child(div().id("form").flex_1().overflow_y_scroll().px_5().py_4().child(self.render_form(look, &palette, cx)))
-            .child(self.render_bar(look, &palette, cx))
+            .child(
+                v_flex()
+                    .id("form")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_5()
+                    .py_4()
+                    .when(self.encoding.is_some(), |form| form.opacity(0.5))
+                    .child(self.render_form(look, &palette, cx)),
+            )
+            .child(self.render_bar(look, &palette, cx));
+        match self.encoding {
+            Some(_) => root,
+            None => root
+                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.add_files(paths.paths().to_vec(), cx))),
+        }
+    }
+}
+
+fn caption(text: String, color: Hsla, look: Look) -> Div {
+    div().px_3().pb_2().text_size(look.caption_size()).text_color(color).child(text)
+}
+
+fn short_name(layout: Layout) -> &'static str {
+    layout.name().trim_start_matches("B-format ")
+}
+
+fn view_summary(view: InitialView) -> String {
+    let parts: Vec<String> = [("Yaw", view.yaw), ("pitch", view.pitch), ("roll", view.roll)]
+        .into_iter()
+        .filter(|(_, angle)| angle.round() != 0.0)
+        .map(|(name, angle)| format!("{name} {angle:.0}°"))
+        .collect();
+    match parts.is_empty() {
+        true => "Straight ahead".into(),
+        false => capitalize(&parts.join(", ")),
+    }
+}
+
+fn home_relative(dir: &Path) -> String {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    match home.as_deref().and_then(|home| dir.strip_prefix(home).ok()) {
+        Some(rest) if !cfg!(windows) => Path::new("~").join(rest).display().to_string(),
+        _ => dir.display().to_string(),
     }
 }
 
@@ -931,24 +1092,23 @@ pub fn init(cx: &mut App) {
     set_tool_dir(load_tool_dir());
     Theme::sync_system_appearance(None, cx);
     apply_accent(cx);
-    let [encode, cancel, open_spatial, open_video, quit] = if cfg!(target_os = "macos") {
-        ["cmd-e", "cmd-.", "cmd-o", "cmd-shift-o", "cmd-q"]
+    let [encode, cancel, open, quit] = if cfg!(target_os = "macos") {
+        ["cmd-e", "cmd-.", "cmd-o", "cmd-q"]
     } else {
-        ["ctrl-e", "escape", "ctrl-o", "ctrl-shift-o", "ctrl-q"]
+        ["ctrl-e", "escape", "ctrl-o", "ctrl-q"]
     };
     cx.bind_keys([
         KeyBinding::new(encode, Encode, None),
         KeyBinding::new(cancel, Cancel, None),
-        KeyBinding::new(open_spatial, OpenSpatial, None),
-        KeyBinding::new(open_video, OpenVideo, None),
+        KeyBinding::new(open, OpenFiles, None),
         KeyBinding::new(quit, Quit, None),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus([
         Menu::new("Spatial360").items([MenuItem::action("Quit Spatial360", Quit)]),
         Menu::new("File").items([
-            MenuItem::action("Open Spatial Audio…", OpenSpatial),
-            MenuItem::action("Open Video…", OpenVideo),
+            MenuItem::action("Open Files…", OpenFiles),
+            MenuItem::action("Locate ffmpeg…", LocateTools),
             MenuItem::separator(),
             MenuItem::action("Encode", Encode),
             MenuItem::action("Cancel Encoding", Cancel),
@@ -958,7 +1118,7 @@ pub fn init(cx: &mut App) {
 
 pub fn open_window(cx: &mut App, on_open: impl FnOnce(&Entity<EncoderWindow>, &mut Window, &mut App) + 'static) -> Task<Result<WindowHandle<Root>>> {
     let mac = cfg!(target_os = "macos");
-    let bounds = Bounds::centered(None, size(px(560.), px(720.)), cx);
+    let bounds = Bounds::centered(None, size(px(600.), cx.global::<Look>().window_height()), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

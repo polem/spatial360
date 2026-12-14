@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use spatial360_core::{Error, InitialView, Job, Layout, StereoMode, Target, encode, inspect};
+use spatial360_core::{Error, InitialView, Job, Layout, Role, StereoMode, Target, encode, inspect, sort_inputs};
 
 fn ffmpeg(cmd: &mut Command) {
     let status = cmd.args(["-hide_banner", "-loglevel", "error", "-y"]).status().unwrap();
@@ -235,4 +235,28 @@ fn encoding_the_same_job_twice_gives_identical_files() {
     encode(&job, &AtomicBool::new(false), |_| {}).unwrap();
 
     assert!(first == std::fs::read(&job.output).unwrap());
+}
+
+#[test]
+fn dropped_files_are_placed_by_content_and_extras_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let spatial = tones(dir.path(), "forest.wav", &[100, 200, 300, 400]);
+    let first_stereo = tones(dir.path(), "music.wav", &[500, 600]);
+    let second_stereo = tones(dir.path(), "narration.wav", &[500, 600]);
+    let five = tones(dir.path(), "mix.wav", &[100, 200, 300, 400, 500]);
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, "take 3").unwrap();
+    let video = video(dir.path(), "64x32");
+
+    let sorted = sort_inputs(&[first_stereo.clone(), video.clone(), spatial.clone(), five.clone(), second_stereo.clone(), notes.clone()]);
+
+    assert_eq!(sorted.placed, vec![(Role::Video, video), (Role::Spatial, spatial), (Role::HeadLocked, second_stereo)]);
+    assert_eq!(
+        sorted.unused,
+        vec![
+            (five, "5 channels (need 4, 9 or 16)".to_string()),
+            (first_stereo, "only one stereo file can be head-locked".to_string()),
+            (notes, "not an audio or video file".to_string()),
+        ]
+    );
 }

@@ -86,23 +86,30 @@ reticle must move the same way. Verify against a YouTube upload.
 
 ## 5. User interface (GPUI)
 
-One window, 560×720 (minimum 520×600): a scrolling grouped form above a fixed
-bottom bar. The flow follows the FB360 Encoder: the output format comes first and
-decides what is shown; sections a target does not use collapse to one line, their
-files kept.
+One window, 600 wide, 720 tall on macOS and 800 on Windows and GNOME, whose rows
+are taller (minimum 520×600, the form scrolls below that): a grouped form above a
+fixed bottom bar. The flow follows the FB360 Encoder: the output format comes
+first and decides what is shown; sections a target does not use collapse to one
+line, their files kept.
 
+- **Empty window:** the output format, then one line and Choose Files…; the
+  form appears once a file is added.
+- **Adding files:** the whole window is the drop target. Files are placed by
+  content (`sort_inputs`): a video stream makes the video, 2 channels the
+  head-locked stereo, 4, 9 or 16 the spatial audio; the last file per role wins.
+  A dismissable notice names each file left out and why.
 - **Cards:** Output format; Audio (spatial file, input layout, head-locked file
-  for video targets); Video (file, layout, an "Initial view" row that opens the
-  yaw / pitch / roll sliders); Output (file name, folder and conversion summary,
-  Choose…); Tools (ffmpeg folder) when ffmpeg is not bundled.
-- **File rows:** name, summary subtitle, ✕ once set, Choose…/Browse…; the row is a
-  drop target.
+  for video targets); Video (file, layout, an "Initial view" row with a summary
+  that opens the yaw / pitch / roll sliders); Save as (file name, folder and
+  channel count, Change…/Browse…). "Automatic" layout shows what it detected and,
+  when FuMa is possible, how to choose it.
+- **ffmpeg missing:** a banner with Locate… above the form; File → Locate
+  ffmpeg… changes the folder at any time.
 - **Validation:** each issue carries the input it concerns (`Field`) and shows
   under that row; the bottom bar shows only a count.
 - **Bottom bar:** status left, Encode right. While encoding: stage, progress and
-  Cancel there, the form locked but visible.
-- **Finished:** a banner with the file, its size, "Show in Finder / File Explorer
-  / Files" and "Encode another".
+  Cancel there, the form dimmed. When finished: the file, its size and "Show in
+  Finder / File Explorer / Files"; a failure shows its message there.
 
 Per-OS conventions (`Look`): one layout everywhere, native metrics and wording,
 no imitated materials.

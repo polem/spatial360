@@ -25,6 +25,9 @@ Pick an output format first; the sections it does not use collapse to one line.
 | B-format ambiX 1st order (WAV) | 4-channel ACN/SN3D WAV |
 | B-format FuMa 1st order (WAV) | 4-channel Furse-Malham WAV |
 
+- **One drop for every file:** drop the ambisonic WAV, the video and a stereo
+  WAV together; each goes to its place by content, and files left out are
+  named with the reason.
 - **Spatial audio in:** ambiX 1st–3rd order and FuMa 1st–2nd order, detected from
   the channel count or set by hand; higher orders are reduced to first order.
 - **Any sample rate:** inputs are resampled to 48 kHz.
@@ -47,7 +50,8 @@ Download the archive for your system from
 [Releases](https://github.com/polem/spatial360/releases). The plain downloads
 bundle static `ffmpeg` and `ffprobe` builds. The `-no-ffmpeg` downloads use your
 own ffmpeg: the app looks in your `PATH` and the usual install folders (Homebrew),
-or in the folder you choose under **Tools**; the CLI takes `--ffmpeg-dir`.
+or in the folder you pick with **File → Locate ffmpeg…**; the CLI takes
+`--ffmpeg-dir`.
 
 - **macOS 12+ (Apple Silicon):** open the DMG and drag `Spatial360.app` to
   Applications. The app is not notarized, so macOS blocks it the first time.

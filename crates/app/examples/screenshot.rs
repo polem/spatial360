@@ -1,6 +1,6 @@
 //! Renders the main window offscreen to a PNG:
 //! `screenshot <out.png> <mac|windows|gnome> <light|dark> <output-format> <spatial.wav> <video> [head-locked.wav]`.
-//! With `SCREENSHOT_ENCODE=1` it encodes first and captures the finished state.
+//! `-` as the spatial audio renders the empty window. With `SCREENSHOT_ENCODE=1` it encodes first and captures the finished state.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -35,8 +35,10 @@ fn main() {
         let window = spatial360_app::open_window(cx, move |view, window, cx| {
             view.update(cx, |view, cx| {
                 view.select_target(target, window, cx);
-                view.set_slot(SlotKind::Spatial, Some(spatial), cx);
-                view.set_slot(SlotKind::Video, Some(video), cx);
+                if spatial.as_os_str() != "-" {
+                    view.set_slot(SlotKind::Spatial, Some(spatial), cx);
+                    view.set_slot(SlotKind::Video, Some(video), cx);
+                }
                 view.set_slot(SlotKind::HeadLocked, head_locked, cx);
             })
         });
