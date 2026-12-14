@@ -67,21 +67,27 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist
+          name="Spatial360-${{ matrix.name }}"
           if [ "$RUNNER_OS" = macOS ]; then
             scripts/bundle-macos.sh ffmpeg
-            mv target/dist/Spatial360.zip "dist/Spatial360-${{ matrix.name }}.zip"
+            mv target/dist/Spatial360.zip "dist/$name.zip"
+            scripts/bundle-macos.sh
+            mv target/dist/Spatial360.zip "dist/$name-no-ffmpeg.zip"
           else
             cargo build --release -p spatial360-app -p spatial360
             exe=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
-            dir="Spatial360-${{ matrix.name }}"
-            mkdir "$dir"
-            cp "target/release/spatial360-app$exe" "$dir/Spatial360$exe"
-            cp "target/release/spatial360$exe" ffmpeg/* LICENSE "$dir/"
-            if [ "$RUNNER_OS" = Windows ]; then
-              7z a -bso0 "dist/$dir.zip" "$dir"
-            else
-              tar -czf "dist/$dir.tar.gz" "$dir"
-            fi
+            for variant in with without; do
+              dir="$name$([ $variant = without ] && echo -no-ffmpeg || true)"
+              mkdir "$dir"
+              cp "target/release/spatial360-app$exe" "$dir/Spatial360$exe"
+              cp "target/release/spatial360$exe" LICENSE "$dir/"
+              if [ $variant = with ]; then cp ffmpeg/* "$dir/"; fi
+              if [ "$RUNNER_OS" = Windows ]; then
+                7z a -bso0 "dist/$dir.zip" "$dir"
+              else
+                tar -czf "dist/$dir.tar.gz" "$dir"
+              fi
+            done
           fi
 
       - uses: actions/upload-artifact@v4
@@ -105,12 +111,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          **Downloads:** `macos-arm64` (macOS 12+, Apple Silicon), `linux-x86_64`, `windows-x86_64`.
+          **Downloads:** `macos-arm64` (macOS 12+, Apple Silicon), `linux-x86_64`, `windows-x86_64`. Archives ending in `-no-ffmpeg` leave ffmpeg out: install it (Homebrew, winget, your distribution) or choose its folder under Tools in the app, or pass `--ffmpeg-dir` to the CLI.
 
           **macOS:** unzip, move `Spatial360.app` to Applications and open it. The app is not notarized: the first time, open **System Settings → Privacy & Security** and click **Open Anyway**.
           **Windows:** unzip and run `Spatial360.exe`; SmartScreen may ask to confirm (More info → Run anyway).
           **Linux:** extract and run `./Spatial360` (needs Vulkan and Wayland or X11).
 
-          Each archive bundles static `ffmpeg` and `ffprobe` 9.1 builds (Martin Riedl for macOS/Linux, Gyan Doshi for Windows), distributed under the GPL; source at https://ffmpeg.org.
+          The other archives bundle static `ffmpeg` and `ffprobe` 9.1 builds (Martin Riedl for macOS/Linux, Gyan Doshi for Windows), distributed under the GPL; source at https://ffmpeg.org.
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Spatial360 ${GITHUB_REF_NAME#v}" --notes-file notes.md

@@ -10,7 +10,8 @@ use crate::probe::probe;
 use crate::spherical::{InitialView, StereoMode};
 use crate::target::Target;
 use crate::validate::{Issue, Severity, validate};
-use crate::{Error, Result, tool, tool_error};
+use crate::tools::tool;
+use crate::{Error, Result, tool_error};
 
 const SAMPLE_RATE: u32 = 48_000;
 

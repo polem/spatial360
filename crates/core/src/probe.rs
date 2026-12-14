@@ -2,7 +2,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{Error, Result, tool, tool_error};
+use crate::tools::tool;
+use crate::{Error, Result, tool_error};
 
 #[derive(Debug, Deserialize)]
 pub struct Media {

@@ -1,17 +1,21 @@
 # Spatial360
 
 Package spatial audio for 360° video. A desktop app and a CLI in Rust, with a
-GPUI interface laid out like the discontinued Facebook 360 Spatial Workstation
-Encoder.
+GPUI interface that follows the flow of the discontinued Facebook 360 Spatial
+Workstation Encoder and the conventions of each OS (macOS, Windows 11, GNOME).
 
 <p>
-  <img src="docs/youtube.png" width="420" alt="YouTube output: spatial audio, head-locked stereo and video all active">
-  <img src="docs/bformat.png" width="420" alt="B-format WAV output: video and head-locked sections dimmed">
+  <img src="docs/macos.png" width="400" alt="macOS, light: YouTube output ready to encode">
+  <img src="docs/finished.png" width="400" alt="macOS, dark: encode finished, with Show in Finder">
+</p>
+<p>
+  <img src="docs/windows.png" width="400" alt="Windows 11 look: B-format WAV output, video section collapsed">
+  <img src="docs/gnome.png" width="400" alt="GNOME look: YouTube output">
 </p>
 
 ## What it does
 
-Pick an output format first; the sections it does not use are dimmed.
+Pick an output format first; the sections it does not use collapse to one line.
 
 | Output format | Result |
 |---|---|
@@ -26,7 +30,11 @@ Pick an output format first; the sections it does not use are dimmed.
   re-encoded.
 - **Initial view:** yaw, pitch and roll.
 - **Live validation:** the app checks channel count against the layout,
-  audio/video durations and frame aspect before encoding.
+  audio/video durations and frame aspect before encoding, and shows each problem
+  under the input it concerns.
+- **Native conventions:** light or dark following the system, the platform's
+  accent, metrics and wording ("Browse…" on Windows, "Show in Finder" on macOS),
+  and ⌘ or Ctrl shortcuts.
 - **Verified output:** every file is re-read after writing to check its
   channels, sample rate and metadata.
 - **Deterministic:** the same inputs give a byte-identical file.
@@ -34,8 +42,10 @@ Pick an output format first; the sections it does not use are dimmed.
 ## Install
 
 Download the archive for your system from
-[Releases](https://github.com/polem/spatial360/releases). Each one bundles static
-`ffmpeg` and `ffprobe` builds.
+[Releases](https://github.com/polem/spatial360/releases). The plain archives
+bundle static `ffmpeg` and `ffprobe` builds. The `-no-ffmpeg` archives use your
+own ffmpeg: the app looks in your `PATH` and the usual install folders (Homebrew),
+or in the folder you choose under **Tools**; the CLI takes `--ffmpeg-dir`.
 
 - **macOS 12+ (Apple Silicon):** unzip and move `Spatial360.app` to
   Applications. The app is not notarized, so macOS blocks it the first time.
@@ -61,6 +71,7 @@ spatial360 inspect forest_360.mov
 | `--output-format` | `yt360-ambix-first` (default), `ambix-first`, `fuma-first` |
 | `--spatial-format` | `ambix-first`, `fuma-first`, `ambix-second`, `fuma-second`, `ambix-third` |
 | `--video-layout` | `mono` (default), `top-bottom`, `left-right` |
+| `--ffmpeg-dir` | Folder holding `ffmpeg` and `ffprobe`, searched first |
 | `-o` | Optional. Named after the inputs by default (`<video>_360.mov`, `<spatial>_fuma.wav`…) |
 
 ## Build from source
@@ -76,12 +87,12 @@ cargo test -p spatial360-core        # integration tests, use ffmpeg
 
 - **Linux build dependencies:** see the apt list in
   `.github/workflows/release.yml`.
-- **macOS bundle:** `scripts/bundle-macos.sh <dir with ffmpeg and ffprobe>`
-  builds `Spatial360.app`.
-- **Releases:** pushing a `v*` tag builds macOS, Linux and Windows archives and
-  publishes them on GitHub.
+- **macOS bundle:** `scripts/bundle-macos.sh [dir with ffmpeg and ffprobe]`
+  builds `Spatial360.app`, with or without ffmpeg.
+- **Releases:** pushing a `v*` tag builds macOS, Linux and Windows archives, with
+  and without ffmpeg, and publishes them on GitHub.
 - **Screenshots:** `cargo run -p spatial360-app --example screenshot` renders
-  the window offscreen to a PNG.
+  the window offscreen to a PNG, in any OS look and appearance.
 
 The design notes and roadmap are in [SPEC.md](SPEC.md).
 

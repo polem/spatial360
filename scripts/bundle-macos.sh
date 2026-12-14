@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds target/dist/Spatial360.app (and a zip) with standalone ffmpeg/ffprobe.
-# Usage: scripts/bundle-macos.sh <dir holding static ffmpeg and ffprobe>
+# Builds target/dist/Spatial360.app and its zip, bundling static ffmpeg/ffprobe when given their folder.
+# Usage: scripts/bundle-macos.sh [dir holding static ffmpeg and ffprobe]
 set -euo pipefail
-ffmpeg_dir=${1:?usage: $0 <dir holding static ffmpeg and ffprobe>}
+ffmpeg_dir=${1:-}
 cd "$(dirname "$0")/.."
 version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "spatial360-app") | .version')
 
@@ -12,7 +12,9 @@ app=target/dist/Spatial360.app
 rm -rf target/dist
 mkdir -p "$app/Contents/MacOS"
 cp target/release/spatial360-app "$app/Contents/MacOS/Spatial360"
-cp "$ffmpeg_dir/ffmpeg" "$ffmpeg_dir/ffprobe" "$app/Contents/MacOS/"
+if [ -n "$ffmpeg_dir" ]; then
+  cp "$ffmpeg_dir/ffmpeg" "$ffmpeg_dir/ffprobe" "$app/Contents/MacOS/"
+fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -32,7 +34,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 # Ad-hoc signature: without a Developer ID the recipient approves the app once in Privacy & Security.
-# The nested ffmpeg/ffprobe keep their own signatures.
+# Bundled ffmpeg/ffprobe keep their own signatures.
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ditto -c -k --keepParent "$app" target/dist/Spatial360.zip

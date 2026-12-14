@@ -1,0 +1,54 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::RwLock;
+
+static TOOL_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// GUI apps launched from the Finder or a desktop menu do not inherit the shell's PATH.
+const USUAL_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+
+/// Folder holding ffmpeg and ffprobe, searched before every other location.
+pub fn set_tool_dir(dir: Option<PathBuf>) {
+    *TOOL_DIR.write().expect("tool dir lock poisoned") = dir;
+}
+
+fn file_name(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+fn exe_dir() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
+}
+
+/// Release builds that bundle ffmpeg ship it next to the executable.
+pub fn tools_bundled() -> bool {
+    exe_dir().is_some_and(|dir| dir.join(file_name("ffmpeg")).is_file())
+}
+
+/// Where `name` (ffmpeg or ffprobe) would be run from: the configured folder, next to the
+/// executable, PATH, then the usual install folders.
+pub fn locate(name: &str) -> Option<PathBuf> {
+    let file = file_name(name);
+    let configured = TOOL_DIR.read().expect("tool dir lock poisoned").clone();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    configured
+        .into_iter()
+        .chain(exe_dir())
+        .chain(std::env::split_paths(&path))
+        .chain(USUAL_DIRS.map(PathBuf::from))
+        .map(|dir| dir.join(&file))
+        .find(|candidate| candidate.is_file())
+}
+
+pub(crate) fn tool(name: &str) -> Command {
+    let cmd = Command::new(locate(name).unwrap_or_else(|| Path::new(name).to_path_buf()));
+    #[cfg(windows)]
+    let cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
+        // CREATE_NO_WINDOW: the GUI app has no console, so each child would otherwise flash one.
+        cmd.creation_flags(0x0800_0000);
+        cmd
+    };
+    cmd
+}

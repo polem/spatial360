@@ -86,35 +86,43 @@ reticle must move the same way. Verify against a YouTube upload.
 
 ## 5. User interface (GPUI)
 
-One window, one scrolling column, 640×900 (minimum 560×600), laid out like the
-FB360 Encoder: stacked sections, each with an uppercase header band and an accent
-rule, and rows with the label on the left and the control on the right. The
-output format is chosen first and decides which sections are active; sections a
-target does not use are dimmed and ignored, their files kept. No FB360 logo or
-wordmark.
+One window, 560×720 (minimum 520×600): a scrolling grouped form above a fixed
+bottom bar. The flow follows the FB360 Encoder: the output format comes first and
+decides what is shown; sections a target does not use collapse to one line, their
+files kept.
 
-- **Output format:** format picker.
-- **Spatial audio:** format picker, file row.
-- **Head-locked stereo (optional):** file row, video targets only.
-- **Video:** video layout picker (Monoscopic / Top-Bottom / Left-Right
-  Stereoscopic), file row, initial yaw / pitch / roll sliders. M4 adds a static
-  single-eye frame with an initial-view reticle.
-- **Output:** save path, named after the inputs (`<video>_360.mov`,
-  `<spatial>_ambix.wav`…) until Choose… sets one; conversion line (input layout
-  → target, head-locked, resampling).
+- **Cards:** Output format; Audio (spatial file, input layout, head-locked file
+  for video targets); Video (file, layout, an "Initial view" row that opens the
+  yaw / pitch / roll sliders); Output (file name, folder and conversion summary,
+  Choose…); Tools (ffmpeg folder) when ffmpeg is not bundled.
+- **File rows:** name, summary subtitle, ✕ once set, Choose…/Browse…; the row is a
+  drop target.
+- **Validation:** each issue carries the input it concerns (`Field`) and shows
+  under that row; the bottom bar shows only a count.
+- **Bottom bar:** status left, Encode right. While encoding: stage, progress and
+  Cancel there, the form locked but visible.
+- **Finished:** a banner with the file, its size, "Show in Finder / File Explorer
+  / Files" and "Encode another".
 
-A file row is a drop field ("Drop or load wav file") with Load, and ✕ once set,
-plus a format summary under it.
+Per-OS conventions (`Look`): one layout everywhere, native metrics and wording,
+no imitated materials.
+
+| | macOS | Windows 11 | GNOME |
+|---|---|---|---|
+| Chrome | transparent titlebar, traffic lights, centred title | OS titlebar | OS / compositor decorations |
+| Text / caption | 13 / 11 px | 14 / 12 px | 15 / 13 px |
+| Card radius, row height | 10, 40 | 6, 56 | 12, 56 |
+| Accent (fixed; GPUI exposes no system accent) | #0068DA, dark #0A84FF | #005FB8 | #3584E4 |
+| File button | Choose… | Browse… | Choose… |
+| Shortcuts | ⌘O, ⌘⇧O, ⌘E, ⌘. and a File menu | Ctrl+O, Ctrl+Shift+O, Ctrl+E, Esc | same as Windows |
+
+Light or dark follows the system. Not done: system accent colour, Dock /
+taskbar progress, OS notifications, GNOME's Encode button in the headerbar
+(needs client-side decorations).
 
 Departures from FB360: head-locked stereo stays available for YouTube (6 ch
 `SA3D`, which FB360 greyed out); no Focus (it only applies to the Meta 360
 target, deferred to M0); no "From Pro Tools" (its transform is undocumented).
-- **Footer:** validation messages, then a full-width Encode button.
-- **While encoding:** the window shows the encoding view. Stages are probe →
-  convert audio → mux → inject metadata → verify, with a progress bar, ETA,
-  a log, and Cancel.
-
-Keyboard: ⌘O open, ⌘E encode, ⌘. cancel.
 
 GPUI notes:
 - Built in: external file drop (`ExternalPaths`), `prompt_for_paths` and

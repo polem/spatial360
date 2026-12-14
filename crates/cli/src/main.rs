@@ -3,11 +3,14 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use spatial360_core::{InitialView, Job, Layout, StereoMode, Target, encode, inspect};
+use spatial360_core::{InitialView, Job, Layout, StereoMode, Target, encode, inspect, set_tool_dir};
 
 #[derive(Parser)]
 #[command(version, about = "Package spatial audio for 360° video")]
 struct Cli {
+    /// Folder holding ffmpeg and ffprobe; searched before the bundled copy and PATH
+    #[arg(long, global = true)]
+    ffmpeg_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -46,7 +49,9 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    set_tool_dir(cli.ffmpeg_dir);
+    match cli.command {
         Command::Encode { output_format, spatial, spatial_format, headlocked, video, video_layout, yaw, pitch, roll, output } => {
             let output = output
                 .or_else(|| output_format.default_output(&spatial, video.as_deref()))
