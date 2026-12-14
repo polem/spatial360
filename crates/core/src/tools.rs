@@ -10,6 +10,7 @@ const USUAL_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 /// Folder holding ffmpeg and ffprobe, searched before every other location.
 pub fn set_tool_dir(dir: Option<PathBuf>) {
     *TOOL_DIR.write().expect("tool dir lock poisoned") = dir;
+    crate::probe::forget_probes();
 }
 
 fn file_name(name: &str) -> String {

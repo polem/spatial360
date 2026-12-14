@@ -55,6 +55,11 @@ type Version = (PathBuf, u64, SystemTime);
 /// The app re-validates on every setting change; files rarely change, so each version is probed once.
 static PROBED: LazyLock<Mutex<HashMap<Version, Media>>> = LazyLock::new(Default::default);
 
+/// Another ffprobe may read files differently, so a new tool folder starts from scratch.
+pub(crate) fn forget_probes() {
+    PROBED.lock().expect("probe cache poisoned").clear();
+}
+
 pub fn probe(path: &Path) -> Result<Media> {
     let version = std::fs::metadata(path).ok().and_then(|m| Some((path.to_path_buf(), m.len(), m.modified().ok()?)));
     if let Some(media) = version.as_ref().and_then(|v| PROBED.lock().expect("probe cache poisoned").get(v).cloned()) {
