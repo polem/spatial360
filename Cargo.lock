@@ -6375,7 +6375,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -6384,7 +6384,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "gpui-component",
@@ -6400,7 +6400,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6410,7 +6410,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-web"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "js-sys",
  "serde",
