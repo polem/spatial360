@@ -13,14 +13,16 @@ pub use isobmff::{Inspection, inspect};
 pub use layout::{LAYOUTS, Layout};
 pub use spherical::{InitialView, STEREO_MODES, StereoMode};
 pub use target::{TARGETS, Target};
-pub use tools::{locate, set_tool_dir, tools_bundled};
+pub use tools::{set_tool_dir, tool_dir, tools_bundled};
 pub use validate::{Field, Issue, Severity};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("cannot run {tool} ({source}): install ffmpeg or set the folder that holds it")]
+    #[error("{0} not found: install ffmpeg or set the folder that holds ffmpeg and ffprobe")]
+    ToolNotFound(&'static str),
+    #[error("cannot run {tool}: {source}")]
     Spawn { tool: &'static str, source: std::io::Error },
     #[error("{tool} failed: {stderr}")]
     Tool { tool: &'static str, stderr: String },
@@ -40,12 +42,18 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-
 fn parse_id<T: Copy>(all: &[T], id: fn(T) -> &'static str, what: &str, s: &str) -> std::result::Result<T, String> {
     all.iter().copied().find(|v| id(*v) == s).ok_or_else(|| {
         let ids: Vec<_> = all.iter().map(|v| id(*v)).collect();
         format!("unknown {what} {s:?} ({})", ids.join(", "))
     })
+}
+
+fn spawn_error(tool: &'static str, source: std::io::Error) -> Error {
+    match source.kind() {
+        std::io::ErrorKind::NotFound => Error::ToolNotFound(tool),
+        _ => Error::Spawn { tool, source },
+    }
 }
 
 fn tool_error(tool: &'static str, stderr: &[u8]) -> Error {

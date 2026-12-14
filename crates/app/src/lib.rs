@@ -11,7 +11,7 @@ use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::{ActiveTheme, Disableable, IndexPath, Root, Sizable, Theme, ThemeMode, h_flex, v_flex};
 use spatial360_core::{
     Check, Error, Field, InitialView, Job, LAYOUTS, Progress, STEREO_MODES, Severity, StereoMode, TARGETS, Target, check, describe,
-    encode, locate, set_tool_dir, tools_bundled,
+    encode, set_tool_dir, tool_dir, tools_bundled,
 };
 
 actions!(spatial360, [Encode, Cancel, OpenSpatial, OpenVideo, Quit]);
@@ -212,7 +212,11 @@ pub struct EncoderWindow {
     check: Option<Result<Check, String>>,
     check_generation: u64,
     encoding: Option<Encoding>,
-    outcome: Option<Result<PathBuf, String>>,
+    /// The finished file and its size.
+    outcome: Option<Result<(PathBuf, u64), String>>,
+    /// Where ffmpeg runs from, looked up when the window opens and when the user picks a folder;
+    /// `None` inside means not found. The outer `None` means ffmpeg is bundled.
+    tools: Option<Option<PathBuf>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -280,6 +284,7 @@ impl EncoderWindow {
             check_generation: 0,
             encoding: None,
             outcome: None,
+            tools: (!tools_bundled()).then(tool_dir),
             _subscriptions: subscriptions,
         }
     }
@@ -404,7 +409,10 @@ impl EncoderWindow {
             encode(&job, &flag, |p| {
                 let _ = tx.send_blocking(p);
             })
-            .map(|_| job.output)
+            .map(|_| {
+                let size = std::fs::metadata(&job.output).map_or(0, |m| m.len());
+                (job.output, size)
+            })
         });
         self.encoding = Some(Encoding { progress: Progress::Probe, cancel });
         self.outcome = None;
@@ -421,7 +429,7 @@ impl EncoderWindow {
             this.update(cx, |this, cx| {
                 this.encoding = None;
                 this.outcome = match result {
-                    Ok(path) => Some(Ok(path)),
+                    Ok(done) => Some(Ok(done)),
                     Err(Error::Cancelled) => None,
                     Err(e) => Some(Err(e.to_string())),
                 };
@@ -482,10 +490,9 @@ impl EncoderWindow {
             let Some(picked) = paths.into_iter().next() else { return };
             let dir = if picked.is_file() { picked.parent().map(Path::to_path_buf).unwrap_or(picked) } else { picked };
             this.update(cx, |this, cx| {
-                if let Err(e) = save_tool_dir(&dir) {
-                    this.outcome = Some(Err(format!("Cannot save the ffmpeg folder: {e}")));
-                }
+                let saved = save_tool_dir(&dir);
                 set_tool_dir(Some(dir));
+                this.tools = Some(tool_dir());
                 for kind in [SlotKind::Spatial, SlotKind::HeadLocked, SlotKind::Video] {
                     let path = this.slot(kind).map(|slot| slot.path.clone());
                     if path.is_some() {
@@ -493,15 +500,18 @@ impl EncoderWindow {
                     }
                 }
                 this.recheck(cx);
+                if let Err(e) = saved {
+                    this.outcome = Some(Err(format!("Cannot save the ffmpeg folder: {e}")));
+                }
             })
             .ok();
         })
         .detach();
     }
 
-    fn render_tools(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let (detail, color) = match locate("ffmpeg").zip(locate("ffprobe")) {
-            Some((ffmpeg, _)) => (ffmpeg.parent().map(|p| p.display().to_string()).unwrap_or_default(), palette.muted),
+    fn render_tools(&self, found: Option<&Path>, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let (detail, color) = match found {
+            Some(dir) => (dir.display().to_string(), palette.muted),
             None => ("Not found · install ffmpeg, or choose the folder that holds ffmpeg and ffprobe".to_string(), palette.danger),
         };
         h_flex()
@@ -631,8 +641,8 @@ impl EncoderWindow {
         let outcome = self.outcome.as_ref()?;
         let banner = v_flex().gap_2().p_3().rounded(look.radius()).border_1();
         Some(match outcome {
-            Ok(path) => {
-                let size = std::fs::metadata(path).map(|m| format_size(m.len())).unwrap_or_default();
+            Ok((path, size)) => {
+                let size = format_size(*size);
                 let reveal = path.clone();
                 banner
                     .bg(palette.success)
@@ -726,7 +736,9 @@ impl EncoderWindow {
                     )
                     .child(self.issues(Field::Output, look, palette)),
             ))
-            .when(!tools_bundled(), |form| form.child(group("Tools", card().child(self.render_tools(look, palette, cx)))))
+            .when_some(self.tools.as_ref(), |form, found| {
+                form.child(group("Tools", card().child(self.render_tools(found.as_deref(), look, palette, cx))))
+            })
     }
 
     fn render_bar(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -853,13 +865,14 @@ fn settings_dir() -> Option<PathBuf> {
 
 fn load_tool_dir() -> Option<PathBuf> {
     let text = std::fs::read_to_string(settings_dir()?.join("ffmpeg-dir")).ok()?;
-    Some(PathBuf::from(text.trim())).filter(|dir| !dir.as_os_str().is_empty())
+    Some(PathBuf::from(text)).filter(|dir| !dir.as_os_str().is_empty())
 }
 
 fn save_tool_dir(dir: &Path) -> std::io::Result<()> {
+    let text = dir.to_str().ok_or_else(|| std::io::Error::other("the folder name is not valid UTF-8"))?;
     let settings = settings_dir().ok_or_else(|| std::io::Error::other("no settings folder for this user"))?;
     std::fs::create_dir_all(&settings)?;
-    std::fs::write(settings.join("ffmpeg-dir"), dir.as_os_str().as_encoded_bytes())
+    std::fs::write(settings.join("ffmpeg-dir"), text)
 }
 
 /// `Theme::change` reloads the theme, so the accent is applied again after every appearance change.

@@ -11,7 +11,7 @@ use crate::spherical::{InitialView, StereoMode};
 use crate::target::Target;
 use crate::validate::{Issue, Severity, validate};
 use crate::tools::tool;
-use crate::{Error, Result, tool_error};
+use crate::{Error, Result, spawn_error, tool_error};
 
 const SAMPLE_RATE: u32 = 48_000;
 
@@ -156,7 +156,7 @@ fn mux(mut cmd: Command, duration: Option<f64>, cancel: &AtomicBool, on_progress
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|source| Error::Spawn { tool: "ffmpeg", source })?;
+        .map_err(|source| spawn_error("ffmpeg", source))?;
     let mut stderr = child.stderr.take().unwrap();
     let stderr = std::thread::spawn(move || {
         let mut buf = Vec::new();

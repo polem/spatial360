@@ -3,7 +3,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::tools::tool;
-use crate::{Error, Result, tool_error};
+use crate::{Result, spawn_error, tool_error};
 
 #[derive(Debug, Deserialize)]
 pub struct Media {
@@ -55,7 +55,7 @@ pub fn probe(path: &Path) -> Result<Media> {
         ])
         .arg(path)
         .output()
-        .map_err(|source| Error::Spawn { tool: "ffprobe", source })?;
+        .map_err(|source| spawn_error("ffprobe", source))?;
     if !out.status.success() {
         return Err(tool_error("ffprobe", &out.stderr));
     }

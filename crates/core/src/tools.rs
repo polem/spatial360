@@ -25,10 +25,9 @@ pub fn tools_bundled() -> bool {
     exe_dir().is_some_and(|dir| dir.join(file_name("ffmpeg")).is_file())
 }
 
-/// Where `name` (ffmpeg or ffprobe) would be run from: the configured folder, next to the
-/// executable, PATH, then the usual install folders.
-pub fn locate(name: &str) -> Option<PathBuf> {
-    let file = file_name(name);
+/// The folder ffmpeg and ffprobe run from: the first of the configured folder, the executable's
+/// folder, PATH and the usual install folders that holds both, so the pair always matches.
+pub fn tool_dir() -> Option<PathBuf> {
     let configured = TOOL_DIR.read().expect("tool dir lock poisoned").clone();
     let path = std::env::var_os("PATH").unwrap_or_default();
     configured
@@ -36,12 +35,11 @@ pub fn locate(name: &str) -> Option<PathBuf> {
         .chain(exe_dir())
         .chain(std::env::split_paths(&path))
         .chain(USUAL_DIRS.map(PathBuf::from))
-        .map(|dir| dir.join(&file))
-        .find(|candidate| candidate.is_file())
+        .find(|dir| ["ffmpeg", "ffprobe"].iter().all(|name| dir.join(file_name(name)).is_file()))
 }
 
 pub(crate) fn tool(name: &str) -> Command {
-    let cmd = Command::new(locate(name).unwrap_or_else(|| Path::new(name).to_path_buf()));
+    let cmd = Command::new(tool_dir().map_or_else(|| Path::new(name).to_path_buf(), |dir| dir.join(file_name(name))));
     #[cfg(windows)]
     let cmd = {
         use std::os::windows::process::CommandExt;
