@@ -1,0 +1,116 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: macos-arm64
+            ffmpeg: https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1
+            ffmpeg_sha256: 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
+            ffprobe_sha256: 6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd
+          - os: ubuntu-22.04
+            name: linux-x86_64
+            ffmpeg: https://ffmpeg.martin-riedl.de/download/linux/amd64/1795205506_9.1
+            ffmpeg_sha256: 707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e
+            ffprobe_sha256: 5e4c53c9c86d6371027efa83d62c2cea00e02ded0234d8cc952d06c9259e4b33
+          - os: windows-2022
+            name: windows-x86_64
+            ffmpeg: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+            ffmpeg_sha256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev libssl-dev \
+            libzstd-dev libasound2-dev libpipewire-0.3-dev libclang-dev libdbus-1-dev
+
+      - name: Fetch ffmpeg
+        run: |
+          mkdir -p ffmpeg && cd ffmpeg
+          if [ "$RUNNER_OS" = Windows ]; then
+            curl -sfL -o ffmpeg.zip "${{ matrix.ffmpeg }}"
+            echo "${{ matrix.ffmpeg_sha256 }}  ffmpeg.zip" | sha256sum -c
+            7z x -bso0 ffmpeg.zip
+            mv ffmpeg-*/bin/ffmpeg.exe ffmpeg-*/bin/ffprobe.exe .
+            rm -rf ffmpeg-*/
+          else
+            for tool in ffmpeg ffprobe; do
+              curl -sfL -o "$tool.zip" "${{ matrix.ffmpeg }}/$tool.zip"
+            done
+            echo "${{ matrix.ffmpeg_sha256 }}  ffmpeg.zip" | shasum -a 256 -c
+            echo "${{ matrix.ffprobe_sha256 }}  ffprobe.zip" | shasum -a 256 -c
+            unzip -qo ffmpeg.zip && unzip -qo ffprobe.zip
+          fi
+          rm -f *.zip
+
+      - name: Test
+        run: PATH="$PWD/ffmpeg:$PATH" cargo test --release -p spatial360-core
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          if [ "$RUNNER_OS" = macOS ]; then
+            scripts/bundle-macos.sh ffmpeg
+            mv target/dist/Spatial360.zip "dist/Spatial360-${{ matrix.name }}.zip"
+          else
+            cargo build --release -p spatial360-app -p spatial360
+            exe=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+            dir="Spatial360-${{ matrix.name }}"
+            mkdir "$dir"
+            cp "target/release/spatial360-app$exe" "$dir/Spatial360$exe"
+            cp "target/release/spatial360$exe" ffmpeg/* LICENSE "$dir/"
+            if [ "$RUNNER_OS" = Windows ]; then
+              7z a -bso0 "dist/$dir.zip" "$dir"
+            else
+              tar -czf "dist/$dir.tar.gz" "$dir"
+            fi
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          **Downloads:** `macos-arm64` (macOS 12+, Apple Silicon), `linux-x86_64`, `windows-x86_64`.
+
+          **macOS:** unzip, move `Spatial360.app` to Applications and open it. The app is not notarized: the first time, open **System Settings → Privacy & Security** and click **Open Anyway**.
+          **Windows:** unzip and run `Spatial360.exe`; SmartScreen may ask to confirm (More info → Run anyway).
+          **Linux:** extract and run `./Spatial360` (needs Vulkan and Wayland or X11).
+
+          Each archive bundles static `ffmpeg` and `ffprobe` 9.1 builds (Martin Riedl for macOS/Linux, Gyan Doshi for Windows), distributed under the GPL; source at https://ffmpeg.org.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Spatial360 ${GITHUB_REF_NAME#v}" --notes-file notes.md

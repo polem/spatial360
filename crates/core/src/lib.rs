@@ -38,10 +38,20 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// The macOS bundle ships ffmpeg and ffprobe next to the app executable; elsewhere they come from PATH.
-fn tool(name: &str) -> std::path::PathBuf {
-    let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(name)));
-    bundled.filter(|path| path.is_file()).unwrap_or_else(|| name.into())
+/// Release builds ship ffmpeg and ffprobe next to the executable; otherwise they come from PATH.
+fn tool(name: &str) -> std::process::Command {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(file)));
+    let cmd = std::process::Command::new(bundled.filter(|path| path.is_file()).unwrap_or_else(|| name.into()));
+    #[cfg(windows)]
+    let cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
+        // CREATE_NO_WINDOW: the GUI app has no console, so each child would otherwise flash one.
+        cmd.creation_flags(0x0800_0000);
+        cmd
+    };
+    cmd
 }
 
 fn parse_id<T: Copy>(all: &[T], id: fn(T) -> &'static str, what: &str, s: &str) -> std::result::Result<T, String> {

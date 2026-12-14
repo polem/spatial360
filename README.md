@@ -1,0 +1,91 @@
+# Spatial360
+
+Package spatial audio for 360° video. A desktop app and a CLI in Rust, with a
+GPUI interface laid out like the discontinued Facebook 360 Spatial Workstation
+Encoder.
+
+<p>
+  <img src="docs/youtube.png" width="420" alt="YouTube output: spatial audio, head-locked stereo and video all active">
+  <img src="docs/bformat.png" width="420" alt="B-format WAV output: video and head-locked sections dimmed">
+</p>
+
+## What it does
+
+Pick an output format first; the sections it does not use are dimmed.
+
+| Output format | Result |
+|---|---|
+| YouTube Video (ambiX 1st order) | MOV: video copied, 4-channel ambiX (+ head-locked stereo on 5–6) as 24-bit PCM, with Google spatial-media metadata (`st3d`, `sv3d`, `SA3D`, V1 `uuid`) |
+| B-format ambiX 1st order (WAV) | 4-channel ACN/SN3D WAV |
+| B-format FuMa 1st order (WAV) | 4-channel Furse-Malham WAV |
+
+- **Spatial audio in:** ambiX 1st–3rd order and FuMa 1st–2nd order, detected from
+  the channel count or set by hand; higher orders are reduced to first order.
+- **Any sample rate:** inputs are resampled to 48 kHz.
+- **Video:** monoscopic, top-bottom or left-right equirectangular. It is never
+  re-encoded.
+- **Initial view:** yaw, pitch and roll.
+- **Live validation:** the app checks channel count against the layout,
+  audio/video durations and frame aspect before encoding.
+- **Verified output:** every file is re-read after writing to check its
+  channels, sample rate and metadata.
+- **Deterministic:** the same inputs give a byte-identical file.
+
+## Install
+
+Download the archive for your system from
+[Releases](https://github.com/polem/spatial360/releases). Each one bundles static
+`ffmpeg` and `ffprobe` builds.
+
+- **macOS 12+ (Apple Silicon):** unzip and move `Spatial360.app` to
+  Applications. The app is not notarized, so macOS blocks it the first time.
+  Open **System Settings → Privacy & Security** and click **Open Anyway**.
+- **Windows:** unzip and run `Spatial360.exe`. If SmartScreen warns about it,
+  click **More info → Run anyway**.
+- **Linux (x86_64):** extract and run `./Spatial360`. It needs Vulkan and
+  either Wayland or X11.
+
+## CLI
+
+The CLI uses the FB360 Encoder option names.
+
+```bash
+spatial360 encode --spatial mix_ambix.wav --video forest.mp4 --headlocked narration.wav \
+  --video-layout top-bottom --yaw 90
+spatial360 encode --output-format fuma-first --spatial field_recording.wav
+spatial360 inspect forest_360.mov
+```
+
+| Option | Values |
+|---|---|
+| `--output-format` | `yt360-ambix-first` (default), `ambix-first`, `fuma-first` |
+| `--spatial-format` | `ambix-first`, `fuma-first`, `ambix-second`, `fuma-second`, `ambix-third` |
+| `--video-layout` | `mono` (default), `top-bottom`, `left-right` |
+| `-o` | Optional. Named after the inputs by default (`<video>_360.mov`, `<spatial>_fuma.wav`…) |
+
+## Build from source
+
+You need Rust (the version is pinned in `rust-toolchain.toml`), and `ffmpeg` and
+`ffprobe` on your `PATH`.
+
+```bash
+cargo run -p spatial360-app          # desktop app
+cargo run -p spatial360 -- --help    # CLI
+cargo test -p spatial360-core        # integration tests, use ffmpeg
+```
+
+- **Linux build dependencies:** see the apt list in
+  `.github/workflows/release.yml`.
+- **macOS bundle:** `scripts/bundle-macos.sh <dir with ffmpeg and ffprobe>`
+  builds `Spatial360.app`.
+- **Releases:** pushing a `v*` tag builds macOS, Linux and Windows archives and
+  publishes them on GitHub.
+- **Screenshots:** `cargo run -p spatial360-app --example screenshot` renders
+  the window offscreen to a PNG.
+
+The design notes and roadmap are in [SPEC.md](SPEC.md).
+
+## Licence
+
+MIT. The bundled ffmpeg builds are distributed under the GPL; their source is
+at <https://ffmpeg.org>.

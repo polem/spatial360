@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::process::Command;
 
 use serde::Deserialize;
 
@@ -48,7 +47,7 @@ impl Stream {
 }
 
 pub fn probe(path: &Path) -> Result<Media> {
-    let out = Command::new(tool("ffprobe"))
+    let out = tool("ffprobe")
         .args([
             "-v", "error", "-of", "json", "-show_entries",
             "stream=codec_type,channels,sample_rate,width,height,r_frame_rate,duration",

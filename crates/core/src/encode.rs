@@ -69,7 +69,7 @@ impl Job {
             ),
             None => format!("[{spatial}:a]{chain}[a]"),
         };
-        let mut cmd = Command::new(tool("ffmpeg"));
+        let mut cmd = tool("ffmpeg");
         cmd.args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1"]);
         for input in self.video.iter().chain([&self.spatial]).chain(&self.head_locked) {
             cmd.arg("-i").arg(input);
