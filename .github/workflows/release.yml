@@ -64,7 +64,7 @@ jobs:
           rm -f *.zip
 
       - name: Test
-        run: PATH="$PWD/ffmpeg:$PATH" cargo test --release -p spatial360-core
+        run: PATH="$PWD/ffmpeg:$PATH" cargo test -p spatial360-core
 
       - name: Package
         run: |
@@ -72,7 +72,7 @@ jobs:
           name="Spatial360-${{ matrix.name }}"
           version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f 2)
           exe=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
-          [ "$RUNNER_OS" = macOS ] || cargo build --release -p spatial360-app -p spatial360
+          [ "$RUNNER_OS" = macOS ] || cargo build --profile ship -p spatial360-app -p spatial360
           for suffix in "" -no-ffmpeg; do
             bundled=$([ -z "$suffix" ] && echo ffmpeg || true)
             dir="$name$suffix"
@@ -82,9 +82,9 @@ jobs:
               continue
             fi
             mkdir "$dir"
-            cp "target/release/spatial360-app$exe" "$dir/Spatial360$exe"
+            cp "target/ship/spatial360-app$exe" "$dir/Spatial360$exe"
             # Windows and macOS file names ignore case, so the CLI must not be called spatial360 next to Spatial360.
-            cp "target/release/spatial360$exe" "$dir/spatial360-cli$exe"
+            cp "target/ship/spatial360$exe" "$dir/spatial360-cli$exe"
             cp LICENSE "$dir/"
             [ -z "$bundled" ] || cp ffmpeg/* "$dir/"
             if [ "$RUNNER_OS" = Windows ]; then

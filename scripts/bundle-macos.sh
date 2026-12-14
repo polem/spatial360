@@ -6,13 +6,13 @@ ffmpeg_dir=${1:-}
 cd "$(dirname "$0")/.."
 version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "spatial360-app") | .version')
 
-cargo build --release -p spatial360-app
+cargo build --profile ship -p spatial360-app
 
 app=target/dist/Spatial360.app
 rm -rf target/dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/AppIcon.icns "$app/Contents/Resources/"
-cp target/release/spatial360-app "$app/Contents/MacOS/Spatial360"
+cp target/ship/spatial360-app "$app/Contents/MacOS/Spatial360"
 if [ -n "$ffmpeg_dir" ]; then
   cp "$ffmpeg_dir/ffmpeg" "$ffmpeg_dir/ffprobe" "$app/Contents/MacOS/"
 fi

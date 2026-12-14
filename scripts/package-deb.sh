@@ -4,12 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "spatial360-app") | .version')
 
-cargo build --release -p spatial360-app -p spatial360
+cargo build --profile ship -p spatial360-app -p spatial360
 
 root=target/deb/spatial360
 rm -rf target/deb
-install -Dm755 target/release/spatial360-app "$root/usr/bin/spatial360-app"
-install -Dm755 target/release/spatial360 "$root/usr/bin/spatial360"
+install -Dm755 target/ship/spatial360-app "$root/usr/bin/spatial360-app"
+install -Dm755 target/ship/spatial360 "$root/usr/bin/spatial360"
 install -Dm644 packaging/linux/spatial360.desktop "$root/usr/share/applications/spatial360.desktop"
 install -Dm644 assets/icon.svg "$root/usr/share/icons/hicolor/scalable/apps/spatial360.svg"
 install -Dm644 assets/icon.png "$root/usr/share/icons/hicolor/256x256/apps/spatial360.png"

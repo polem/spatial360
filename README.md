@@ -94,6 +94,8 @@ cargo test -p spatial360-core        # integration tests, use ffmpeg
 
 - **Linux build dependencies:** see the apt list in
   `.github/workflows/release.yml`.
+- **Profiles:** `--release` builds fast for day-to-day work; the packaging
+  scripts and CI use the `ship` profile (fat LTO, stripped, size-optimised).
 - **Packages:** `scripts/bundle-macos.sh [dir with ffmpeg and ffprobe]` builds
   `Spatial360.app` and a DMG, with or without ffmpeg; `scripts/package-deb.sh`
   builds the `.deb`; `packaging/windows/spatial360.iss` is the Inno Setup
