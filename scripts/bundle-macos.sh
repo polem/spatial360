@@ -42,6 +42,11 @@ codesign --verify --strict "$app"
 mkdir target/dist/dmg
 cp -R "$app" target/dist/dmg/
 ln -s /Applications target/dist/dmg/Applications
-hdiutil create -quiet -volname Spatial360 -srcfolder target/dist/dmg -fs HFS+ -format ULMO target/dist/Spatial360.dmg
+# hdiutil fails now and then with "Resource busy" on CI runners; a retry gets through.
+for attempt in 1 2 3 4 5; do
+  hdiutil create -volname Spatial360 -srcfolder target/dist/dmg -fs HFS+ -format ULMO -ov target/dist/Spatial360.dmg && break
+  [ "$attempt" = 5 ] && exit 1
+  sleep $((attempt * 5))
+done
 rm -rf target/dist/dmg
 ls -lh target/dist
