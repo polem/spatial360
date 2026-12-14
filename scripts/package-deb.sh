@@ -16,6 +16,7 @@ install -Dm644 assets/icon.png "$root/usr/share/icons/hicolor/256x256/apps/spati
 install -Dm644 LICENSE "$root/usr/share/doc/spatial360/copyright"
 
 # dpkg-shlibdeps reads debian/control; Vulkan is loaded at runtime, so it is listed by hand.
+# ffmpeg 4.4 (Ubuntu 22.04) runs the encode's filter graph as is.
 mkdir -p target/deb/debian
 echo "Source: spatial360" > target/deb/debian/control
 libs=$(cd target/deb && dpkg-shlibdeps -O spatial360/usr/bin/spatial360-app | sed 's/^shlibs:Depends=//')
@@ -26,7 +27,7 @@ Package: spatial360
 Version: $version
 Architecture: amd64
 Maintainer: Paul-Emile Miny <paulemile.miny@gmail.com>
-Depends: ffmpeg, libvulkan1, $libs
+Depends: ffmpeg (>= 7:4.4), libvulkan1${libs:+, $libs}
 Section: video
 Priority: optional
 Homepage: https://github.com/polem/spatial360

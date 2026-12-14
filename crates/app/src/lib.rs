@@ -966,6 +966,7 @@ pub fn open_window(cx: &mut App, on_open: impl FnOnce(&Entity<EncoderWindow>, &m
                 appears_transparent: mac,
                 traffic_light_position: mac.then(|| point(px(18.), px(18.))),
             }),
+            app_id: Some("spatial360".into()),
             ..Default::default()
         },
         |window, cx| {

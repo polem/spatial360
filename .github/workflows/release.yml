@@ -89,9 +89,12 @@ jobs:
             [ -z "$bundled" ] || cp ffmpeg/* "$dir/"
             if [ "$RUNNER_OS" = Windows ]; then
               7z a -bso0 "dist/$dir.zip" "$dir"
-              "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DVersion=$version" "-DSource=$(cygpath -w "$PWD/$dir")" \
-                "-DOutputName=$dir-setup" packaging/windows/spatial360.iss
-              mv "packaging/windows/$dir-setup.exe" dist/
+              # One installer, with ffmpeg: two variants sharing an AppId would install over each other.
+              if [ -n "$bundled" ]; then
+                "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DVersion=$version" "-DSource=$(cygpath -w "$PWD/$dir")" \
+                  "-DOutputName=$dir-setup" packaging/windows/spatial360.iss
+                mv "packaging/windows/$dir-setup.exe" dist/
+              fi
             else
               tar -czf "dist/$dir.tar.gz" "$dir"
             fi
@@ -126,7 +129,7 @@ jobs:
 
           **macOS:** open the DMG, drag `Spatial360.app` to Applications and open it. The app is not notarized: the first time, open **System Settings → Privacy & Security** and click **Open Anyway**.
           **Windows:** run `Spatial360-windows-x86_64-setup.exe` (no admin rights needed), or unzip the portable `.zip`; SmartScreen may ask to confirm (More info → Run anyway).
-          **Linux:** on Debian/Ubuntu install the `.deb` (`sudo apt install ./spatial360_*.deb`, ffmpeg comes from the distribution); elsewhere extract the `.tar.gz` and run `./Spatial360` (needs Vulkan and Wayland or X11).
+          **Linux:** on Debian/Ubuntu install the `.deb` (`sudo apt install ./spatial360_*.deb`, ffmpeg 4.4 or later comes from the distribution); elsewhere extract the `.tar.gz` and run `./Spatial360` (needs Vulkan and Wayland or X11).
 
           The other archives bundle static `ffmpeg` and `ffprobe` 9.1 builds (Martin Riedl for macOS/Linux, Gyan Doshi for Windows), distributed under the GPL; source at https://ffmpeg.org.
           NOTES

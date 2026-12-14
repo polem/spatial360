@@ -57,7 +57,7 @@ or in the folder you choose under **Tools**; the CLI takes `--ffmpeg-dir`.
   `.zip` is also available. If SmartScreen warns about it, click
   **More info → Run anyway**.
 - **Debian / Ubuntu:** `sudo apt install ./spatial360_<version>_amd64.deb`.
-  ffmpeg comes from the distribution.
+  ffmpeg (4.4 or later) comes from the distribution.
 - **Other Linux (x86_64):** extract the `.tar.gz` and run `./Spatial360`. It
   needs Vulkan and either Wayland or X11.
 
