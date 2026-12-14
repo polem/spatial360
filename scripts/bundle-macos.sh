@@ -42,6 +42,6 @@ codesign --verify --strict "$app"
 mkdir target/dist/dmg
 cp -R "$app" target/dist/dmg/
 ln -s /Applications target/dist/dmg/Applications
-hdiutil create -quiet -volname Spatial360 -srcfolder target/dist/dmg -fs HFS+ -format UDZO target/dist/Spatial360.dmg
+hdiutil create -quiet -volname Spatial360 -srcfolder target/dist/dmg -fs HFS+ -format ULMO target/dist/Spatial360.dmg
 rm -rf target/dist/dmg
 ls -lh target/dist

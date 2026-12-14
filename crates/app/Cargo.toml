@@ -19,6 +19,9 @@ raw-window-handle = "0.6"
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["wayland", "x11"] }
 
+[build-dependencies]
+winresource = "0.1"
+
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "runtime_shaders", "test-support"] }

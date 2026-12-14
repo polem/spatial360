@@ -1,16 +1,19 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
 use serde::Deserialize;
 
 use crate::tools::tool;
 use crate::{Result, spawn_error, tool_error};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Media {
     streams: Vec<Stream>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Stream {
     codec_type: String,
     pub channels: Option<u32>,
@@ -47,7 +50,24 @@ impl Stream {
     }
 }
 
+type Version = (PathBuf, u64, Option<SystemTime>);
+
+/// The app re-validates on every setting change; files rarely change, so each version is probed once.
+static PROBED: LazyLock<Mutex<HashMap<Version, Media>>> = LazyLock::new(Default::default);
+
 pub fn probe(path: &Path) -> Result<Media> {
+    let version = std::fs::metadata(path).ok().map(|m| (path.to_path_buf(), m.len(), m.modified().ok()));
+    if let Some(media) = version.as_ref().and_then(|v| PROBED.lock().expect("probe cache poisoned").get(v).cloned()) {
+        return Ok(media);
+    }
+    let media = run_ffprobe(path)?;
+    if let Some(version) = version {
+        PROBED.lock().expect("probe cache poisoned").insert(version, media.clone());
+    }
+    Ok(media)
+}
+
+fn run_ffprobe(path: &Path) -> Result<Media> {
     let out = tool("ffprobe")
         .args([
             "-v", "error", "-of", "json", "-show_entries",

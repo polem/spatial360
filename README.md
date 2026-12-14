@@ -52,10 +52,14 @@ or in the folder you choose under **Tools**; the CLI takes `--ffmpeg-dir`.
 - **macOS 12+ (Apple Silicon):** open the DMG and drag `Spatial360.app` to
   Applications. The app is not notarized, so macOS blocks it the first time.
   Open **System Settings → Privacy & Security** and click **Open Anyway**.
-- **Windows:** unzip and run `Spatial360.exe`. If SmartScreen warns about it,
-  click **More info → Run anyway**.
-- **Linux (x86_64):** extract and run `./Spatial360`. It needs Vulkan and
-  either Wayland or X11.
+- **Windows:** run `Spatial360-windows-x86_64-setup.exe`. It installs for your
+  user only, with no admin rights, and adds a Start menu entry. A portable
+  `.zip` is also available. If SmartScreen warns about it, click
+  **More info → Run anyway**.
+- **Debian / Ubuntu:** `sudo apt install ./spatial360_<version>_amd64.deb`.
+  ffmpeg comes from the distribution.
+- **Other Linux (x86_64):** extract the `.tar.gz` and run `./Spatial360`. It
+  needs Vulkan and either Wayland or X11.
 
 ## CLI
 
@@ -90,10 +94,12 @@ cargo test -p spatial360-core        # integration tests, use ffmpeg
 
 - **Linux build dependencies:** see the apt list in
   `.github/workflows/release.yml`.
-- **macOS bundle:** `scripts/bundle-macos.sh [dir with ffmpeg and ffprobe]`
-  builds `Spatial360.app` and a DMG, with or without ffmpeg.
-- **Releases:** pushing a `v*` tag builds macOS, Linux and Windows archives, with
-  and without ffmpeg, and publishes them on GitHub.
+- **Packages:** `scripts/bundle-macos.sh [dir with ffmpeg and ffprobe]` builds
+  `Spatial360.app` and a DMG, with or without ffmpeg; `scripts/package-deb.sh`
+  builds the `.deb`; `packaging/windows/spatial360.iss` is the Inno Setup
+  installer.
+- **Releases:** pushing a `v*` tag builds the DMGs, the Windows installers and
+  zips, the `.deb` and the Linux archives, and publishes them on GitHub.
 - **Screenshots:** `cargo run -p spatial360-app --example screenshot` renders
   the window offscreen to a PNG, in any OS look and appearance.
 

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Spatial360
+Comment=Package spatial audio for 360° video
+Exec=spatial360-app
+Icon=spatial360
+Terminal=false
+Categories=AudioVideo;Audio;Video;
