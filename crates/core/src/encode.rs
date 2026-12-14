@@ -105,9 +105,14 @@ impl Check {
 
 /// Probes and validates the job without writing anything.
 pub fn check(job: &Job) -> Result<Check> {
-    let spatial = probe(&job.spatial)?;
-    let head_locked = job.head_locked.as_deref().map(probe).transpose()?;
-    let video = job.video.as_deref().map(probe).transpose()?;
+    let (spatial, head_locked, video) = std::thread::scope(|scope| {
+        let head_locked = job.head_locked.as_deref().map(|path| scope.spawn(move || probe(path)));
+        let video = job.video.as_deref().map(|path| scope.spawn(move || probe(path)));
+        let spatial = probe(&job.spatial);
+        let head_locked = head_locked.map(|h| h.join().expect("probe thread panicked"));
+        (spatial, head_locked, video.map(|h| h.join().expect("probe thread panicked")))
+    });
+    let (spatial, head_locked, video) = (spatial?, head_locked.transpose()?, video.transpose()?);
     let layout = job.layout.or_else(|| spatial.audio()?.channels.and_then(Layout::detect));
     let issues = validate(job, layout, &spatial, head_locked.as_ref(), video.as_ref());
     let resampled = [Some(&spatial), head_locked.as_ref().filter(|_| job.target.has_video())]

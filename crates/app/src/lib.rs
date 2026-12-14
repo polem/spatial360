@@ -219,6 +219,7 @@ pub struct EncoderWindow {
     outcome: Option<Result<(PathBuf, u64), String>>,
     /// Looked up when the window opens and when the user picks a folder, not on every frame.
     tool_dir: Option<PathBuf>,
+    tools_bundled: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -288,6 +289,7 @@ impl EncoderWindow {
             encoding: None,
             outcome: None,
             tool_dir: tool_dir(),
+            tools_bundled: tools_bundled(),
             _subscriptions: subscriptions,
         }
     }
@@ -766,7 +768,7 @@ impl EncoderWindow {
                     )
                     .child(self.issues(Field::Output, look, palette)),
             ))
-            .when(!tools_bundled(), |form| form.child(group("Tools", card().child(self.render_tools(self.tool_dir.as_deref(), look, palette, cx)))))
+            .when(!self.tools_bundled, |form| form.child(group("Tools", card().child(self.render_tools(self.tool_dir.as_deref(), look, palette, cx)))))
     }
 
     fn render_bar(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
