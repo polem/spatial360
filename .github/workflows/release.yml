@@ -82,7 +82,9 @@ jobs:
             fi
             mkdir "$dir"
             cp "target/release/spatial360-app$exe" "$dir/Spatial360$exe"
-            cp "target/release/spatial360$exe" LICENSE "$dir/"
+            # Windows and macOS file names ignore case, so the CLI must not be called spatial360 next to Spatial360.
+            cp "target/release/spatial360$exe" "$dir/spatial360-cli$exe"
+            cp LICENSE "$dir/"
             [ -z "$bundled" ] || cp ffmpeg/* "$dir/"
             if [ "$RUNNER_OS" = Windows ]; then
               7z a -bso0 "dist/$dir.zip" "$dir"

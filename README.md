@@ -59,7 +59,8 @@ or in the folder you choose under **Tools**; the CLI takes `--ffmpeg-dir`.
 
 ## CLI
 
-The CLI uses the FB360 Encoder option names.
+The CLI uses the FB360 Encoder option names. Release archives ship it as
+`spatial360-cli` next to the app; built from source it is `spatial360`.
 
 ```bash
 spatial360 encode --spatial mix_ambix.wav --video forest.mp4 --headlocked narration.wav \
