@@ -16,7 +16,15 @@ use spatial360_core::{
 
 actions!(spatial360, [Encode, Cancel, OpenSpatial, OpenVideo, Quit]);
 
-type Choice = Entity<SelectState<Vec<SharedString>>>;
+#[cfg(any(target_os = "macos", windows))]
+mod native_menu;
+
+/// A list choice: GPUI's select on Linux, a native pop-up menu on macOS and Windows.
+#[derive(Clone)]
+struct Choice {
+    state: Entity<SelectState<Vec<SharedString>>>,
+    names: Vec<SharedString>,
+}
 
 /// Per-OS conventions: one layout everywhere, native metrics, accent and wording.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -215,12 +223,13 @@ pub struct EncoderWindow {
 }
 
 fn choice(names: impl IntoIterator<Item = impl Into<SharedString>>, window: &mut Window, cx: &mut App) -> Choice {
-    let names = names.into_iter().map(Into::into).collect();
-    cx.new(|cx| SelectState::new(names, Some(IndexPath::new(0)), window, cx))
+    let names: Vec<SharedString> = names.into_iter().map(Into::into).collect();
+    let state = cx.new(|cx| SelectState::new(names.clone(), Some(IndexPath::new(0)), window, cx));
+    Choice { state, names }
 }
 
 fn selected(choice: &Choice, cx: &App) -> usize {
-    choice.read(cx).selected_index(cx).map_or(0, |i| i.row)
+    choice.state.read(cx).selected_index(cx).map_or(0, |i| i.row)
 }
 
 fn stereo_label(mode: StereoMode) -> &'static str {
@@ -243,7 +252,7 @@ impl EncoderWindow {
         let (yaw, pitch, roll) = (angle_slider(cx, 180.), angle_slider(cx, 90.), angle_slider(cx, 180.));
         let mut subscriptions: Vec<_> = [&target, &layout, &stereo]
             .into_iter()
-            .map(|c| cx.subscribe_in(c, window, |this, _, _: &SelectEvent<Vec<SharedString>>, _, cx| this.recheck(cx)))
+            .map(|c| cx.subscribe_in(&c.state, window, |this, _, _: &SelectEvent<Vec<SharedString>>, _, cx| this.recheck(cx)))
             .collect();
         for slider in [&yaw, &pitch, &roll] {
             subscriptions.push(cx.subscribe(slider, |this, _, event: &SliderEvent, cx| {
@@ -328,7 +337,7 @@ impl EncoderWindow {
 
     pub fn select_target(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         let index = TARGETS.iter().position(|t| *t == target).expect("every target is listed");
-        self.target.update(cx, |state, cx| state.set_selected_index(Some(IndexPath::new(index)), window, cx));
+        self.target.state.update(cx, |state, cx| state.set_selected_index(Some(IndexPath::new(index)), window, cx));
         self.recheck(cx);
     }
 
@@ -583,13 +592,47 @@ impl EncoderWindow {
         v_flex().child(row).child(self.issues(kind.field(), look, palette))
     }
 
-    fn render_choice(&self, label: &'static str, choice: &Choice, look: Look) -> impl IntoElement {
-        h_flex()
-            .min_h(look.row_height())
-            .px_3()
-            .gap_3()
-            .child(div().flex_1().child(label))
-            .child(div().w(px(250.)).child(Select::new(choice).small().disabled(self.encoding.is_some())))
+    #[cfg(any(target_os = "macos", windows))]
+    fn pop_up(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        use raw_window_handle::HasWindowHandle as _;
+        let Ok(handle) = window.window_handle() else { return };
+        let (handle, at, current) = (handle.as_raw(), window.mouse_position(), selected(&choice, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(index) = native_menu::pop_up(handle, &choice.names, current, at) else { return };
+            cx.update(|window, cx| choice.state.update(cx, |state, cx| state.set_selected_index(Some(IndexPath::new(index)), window, cx))).ok();
+            this.update(cx, |this, cx| this.recheck(cx)).ok();
+        })
+        .detach();
+    }
+
+    fn render_choice(&self, label: &'static str, choice: &Choice, look: Look, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = h_flex().min_h(look.row_height()).px_3().gap_3().child(div().flex_1().child(label));
+        let locked = self.encoding.is_some();
+        if !cfg!(any(target_os = "macos", windows)) || look == Look::Gnome {
+            return row.child(div().w(px(250.)).child(Select::new(&choice.state).small().disabled(locked)));
+        }
+        let (height, radius, chevron) = match look {
+            Look::Mac => (px(24.), px(6.), "⌃⌄"),
+            _ => (px(32.), px(4.), "⌄"),
+        };
+        let button = h_flex()
+            .id(label)
+            .w(px(250.))
+            .h(height)
+            .px_2()
+            .gap_2()
+            .rounded(radius)
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.card)
+            .child(div().flex_1().min_w_0().truncate().child(choice.names[selected(choice, cx)].clone()))
+            .child(div().text_size(look.caption_size()).text_color(palette.muted).child(chevron));
+        #[cfg(any(target_os = "macos", windows))]
+        let button = {
+            let choice = choice.clone();
+            button.when(!locked, |button| button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.pop_up(choice.clone(), window, cx))))
+        };
+        row.child(if locked { button.opacity(0.5) } else { button })
     }
 
     fn render_angle(&self, label: &'static str, slider: &Entity<SliderState>, look: Look, cx: &App) -> impl IntoElement {
@@ -660,11 +703,7 @@ impl EncoderWindow {
         let rule = || div().h(px(1.)).mx_3().bg(palette.border);
         let group = |title: &'static str, body: Div| v_flex().gap_1p5().child(div().pl_3().font_weight(FontWeight::SEMIBOLD).child(title)).child(body);
 
-        let mut audio = card().child(self.render_file(SlotKind::Spatial, look, palette, cx)).child(rule()).child(self.render_choice(
-            "Input layout",
-            &self.layout,
-            look,
-        ));
+        let mut audio = card().child(self.render_file(SlotKind::Spatial, look, palette, cx)).child(rule()).child(self.render_choice("Input layout", &self.layout, look, palette, cx));
         if target.has_video() {
             audio = audio.child(rule()).child(self.render_file(SlotKind::HeadLocked, look, palette, cx));
         }
@@ -685,7 +724,7 @@ impl EncoderWindow {
         v_flex()
             .gap_4()
             .children(self.render_outcome(look, palette, cx))
-            .child(card().child(self.render_choice("Output format", &self.target, look)))
+            .child(card().child(self.render_choice("Output format", &self.target, look, palette, cx)))
             .child(group("Audio", audio))
             .child(match target.has_video() {
                 true => group(
@@ -693,7 +732,7 @@ impl EncoderWindow {
                     card()
                         .child(self.render_file(SlotKind::Video, look, palette, cx))
                         .child(rule())
-                        .child(self.render_choice("Layout", &self.stereo, look))
+                        .child(self.render_choice("Layout", &self.stereo, look, palette, cx))
                         .child(rule())
                         .child(self.render_view(look, palette, cx)),
                 ),
