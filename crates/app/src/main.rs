@@ -3,9 +3,19 @@
 use gpui::*;
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
-        spatial360_app::init(cx);
-        spatial360_app::open_window(cx, |_, _, _| {}).detach_and_log_err(cx);
-        cx.activate(true);
+    let app = gpui_platform::application();
+    app.on_reopen(|cx| {
+        if cx.windows().is_empty() {
+            open(cx);
+        }
     });
+    app.run(|cx: &mut App| {
+        spatial360_app::init(cx);
+        open(cx);
+    });
+}
+
+fn open(cx: &mut App) {
+    spatial360_app::open_window(cx, |_, _, _| {}).detach_and_log_err(cx);
+    cx.activate(true);
 }
