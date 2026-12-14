@@ -6,7 +6,8 @@ Package spatial audio for 360° video. A desktop app and a CLI in Rust, with a
 GPUI interface that follows the flow of the discontinued Facebook 360 Spatial
 Workstation Encoder and the conventions of each OS (macOS, Windows 11, GNOME).
 
-User guide: <https://polem.github.io/spatial360/>
+User guide: <https://polem.github.io/spatial360/> · Web app, nothing to install:
+<https://polem.github.io/spatial360/app/>
 
 <p>
   <img src="docs/public/macos.png" width="400" alt="macOS, light: spatial mix, narration and video ready to encode">
@@ -44,7 +45,8 @@ Pick an output format first; the sections it does not use collapse to one line.
   and ⌘ or Ctrl shortcuts.
 - **Verified output:** every file is re-read after writing to check its
   channels, sample rate and metadata.
-- **Deterministic:** the same inputs give a byte-identical file.
+- **Deterministic:** the same inputs give a byte-identical file with the same
+  build.
 
 ## Install
 
@@ -111,6 +113,10 @@ cargo test -p spatial360-core        # integration tests, use ffmpeg
 - **Screenshots:** `cargo run -p spatial360-app --example screenshot` renders
   the window offscreen to a PNG, in any OS look and appearance.
 
+- **Web app:** `web/` is a Svelte and Tailwind app that runs the core compiled
+  to WebAssembly (`crates/web`) next to ffmpeg.wasm. `bun install && bun run dev`
+  there needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.130.
+  It is published with the guide.
 - **User guide:** a VuePress site in `docs/`, built with Bun
   (`bun install && bun run dev` there) and published to GitHub Pages on every
   push to `main` that touches it.
@@ -119,5 +125,6 @@ The design notes and roadmap are in [SPEC.md](SPEC.md).
 
 ## Licence
 
-MIT. The bundled ffmpeg builds are distributed under the GPL; their source is
-at <https://ffmpeg.org>.
+MIT. The bundled ffmpeg builds, and ffmpeg.wasm in the web app, are distributed
+under the GPL; their source is at <https://ffmpeg.org> and
+<https://github.com/ffmpegwasm/ffmpeg.wasm>.

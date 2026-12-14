@@ -14,8 +14,9 @@
 - **Metadata:** the file carries Google's spatial media metadata, which tells
   YouTube it is a 360° video with spatial audio: projection, stereo layout,
   initial view and audio channel layout.
-- **Repeatable:** the same files and settings always give the same file, byte
-  for byte.
+- **Repeatable:** with the desktop app, the same files and settings always give
+  the same file, byte for byte. The web app writes the same audio, video and
+  metadata, packed slightly differently by its older ffmpeg.
 
 ## B-format WAV
 

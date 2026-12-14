@@ -162,8 +162,8 @@ struct TopBox {
     size: u64,
 }
 
-fn find_moov(file: &mut File) -> Result<TopBox> {
-    let len = file.metadata()?.len();
+fn find_moov(file: &mut (impl Read + Seek)) -> Result<TopBox> {
+    let len = file.seek(SeekFrom::End(0))?;
     let mut pos = 0;
     while pos + 8 <= len {
         let mut h = [0u8; 16];
@@ -179,7 +179,7 @@ fn find_moov(file: &mut File) -> Result<TopBox> {
     Err(Error::MalformedBox("moov".into()))
 }
 
-fn read_moov(file: &mut File) -> Result<(TopBox, Vec<Node>)> {
+fn read_moov(file: &mut (impl Read + Seek)) -> Result<(TopBox, Vec<Node>)> {
     let moov = find_moov(file)?;
     let mut body = vec![0u8; (moov.size - moov.header) as usize];
     file.seek(SeekFrom::Start(moov.offset + moov.header))?;
@@ -188,11 +188,31 @@ fn read_moov(file: &mut File) -> Result<(TopBox, Vec<Node>)> {
     Ok((moov, nodes))
 }
 
-/// The new `moov` replaces the old one in place when it ends the file, otherwise the old one
-/// becomes `free` and the new one is appended. `mdat` never moves, so chunk offsets stay valid.
+/// How to give a file its spatial metadata: cut it to `keep` bytes, write `free` over the 4 bytes at
+/// `free_at`, then append `moov`. The new `moov` replaces the old one when it ends the file, otherwise
+/// the old one becomes `free`. `mdat` never moves, so chunk offsets stay valid.
+#[derive(Debug)]
+pub struct Rewrite {
+    pub keep: u64,
+    pub free_at: Option<u64>,
+    pub moov: Vec<u8>,
+}
+
 pub fn inject(path: &Path, stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<()> {
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-    let (moov, mut tracks) = read_moov(&mut file)?;
+    let rewrite = plan_injection(&mut file, stereo, view, head_locked)?;
+    if let Some(at) = rewrite.free_at {
+        file.seek(SeekFrom::Start(at))?;
+        file.write_all(b"free")?;
+    }
+    file.set_len(rewrite.keep)?;
+    file.seek(SeekFrom::Start(rewrite.keep))?;
+    file.write_all(&rewrite.moov)?;
+    Ok(())
+}
+
+pub fn plan_injection(file: &mut (impl Read + Seek), stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<Rewrite> {
+    let (moov, mut tracks) = read_moov(file)?;
 
     let (mut video, mut audio) = (false, false);
     for trak in tracks.iter_mut().filter(|n| n.kind() == b"trak") {
@@ -219,17 +239,11 @@ pub fn inject(path: &Path, stereo: StereoMode, view: InitialView, head_locked: b
 
     let mut bytes = Vec::new();
     serialize(&Node::Container { kind: *b"moov", prefix: Vec::new(), children: tracks }, &mut bytes);
-
-    if moov.offset + moov.size == file.metadata()?.len() {
-        file.set_len(moov.offset)?;
-        file.seek(SeekFrom::Start(moov.offset))?;
-    } else {
-        file.seek(SeekFrom::Start(moov.offset + 4))?;
-        file.write_all(b"free")?;
-        file.seek(SeekFrom::End(0))?;
-    }
-    file.write_all(&bytes)?;
-    Ok(())
+    let len = file.seek(SeekFrom::End(0))?;
+    Ok(match moov.offset + moov.size == len {
+        true => Rewrite { keep: moov.offset, free_at: None, moov: bytes },
+        false => Rewrite { keep: len, free_at: Some(moov.offset + 4), moov: bytes },
+    })
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -242,7 +256,11 @@ pub struct Inspection {
 }
 
 pub fn inspect(path: &Path) -> Result<Inspection> {
-    let (_, tracks) = read_moov(&mut File::open(path)?)?;
+    inspect_from(&mut File::open(path)?)
+}
+
+pub fn inspect_from(file: &mut (impl Read + Seek)) -> Result<Inspection> {
+    let (_, tracks) = read_moov(file)?;
     let mut found = Inspection::default();
     for trak in tracks.iter().filter(|n| n.kind() == b"trak") {
         let (Some(handler), Some(entry)) = (trak.handler(), trak.sample_entry()) else { continue };

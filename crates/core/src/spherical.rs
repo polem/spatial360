@@ -28,6 +28,14 @@ impl StereoMode {
         }
     }
 
+    pub fn label(self) -> &'static str {
+        match self {
+            StereoMode::Mono => "Monoscopic",
+            StereoMode::TopBottom => "Top-Bottom Stereoscopic",
+            StereoMode::LeftRight => "Left-Right Stereoscopic",
+        }
+    }
+
     /// Width over height of a full equirectangular frame.
     pub(crate) fn aspect(self) -> f64 {
         match self {
@@ -52,6 +60,20 @@ pub struct InitialView {
     pub yaw: f64,
     pub pitch: f64,
     pub roll: f64,
+}
+
+impl InitialView {
+    /// `Straight ahead`, or the angles that are not 0, e.g. `Yaw 30°, roll -5°`.
+    pub fn summary(self) -> String {
+        let parts: Vec<String> = [("yaw", self.yaw), ("pitch", self.pitch), ("roll", self.roll)]
+            .into_iter()
+            .filter(|(_, angle)| angle.round() != 0.0)
+            .map(|(name, angle)| format!("{name} {angle:.0}°"))
+            .collect();
+        let text = parts.join(", ");
+        let mut chars = text.chars();
+        chars.next().map_or_else(|| "Straight ahead".into(), |first| first.to_uppercase().chain(chars).collect())
+    }
 }
 
 fn full_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {

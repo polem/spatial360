@@ -12,7 +12,7 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, Disableable, IndexPath, Root, Sizable, Theme, ThemeMode, h_flex, v_flex};
 use spatial360_core::{
     Check, Error, Field, InitialView, Job, LAYOUTS, Layout, Progress, Role, STEREO_MODES, Severity, StereoMode, TARGETS, Target, check,
-    describe, encode, set_tool_dir, sort_inputs, tool_dir,
+    describe, encode, format_size, set_tool_dir, sort_inputs, tool_dir,
 };
 
 actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, Quit]);
@@ -257,14 +257,6 @@ fn selected(choice: &Choice, cx: &App) -> usize {
     choice.state.read(cx).selected_index(cx).map_or(0, |i| i.row)
 }
 
-fn stereo_label(mode: StereoMode) -> &'static str {
-    match mode {
-        StereoMode::Mono => "Monoscopic",
-        StereoMode::TopBottom => "Top-Bottom Stereoscopic",
-        StereoMode::LeftRight => "Left-Right Stereoscopic",
-    }
-}
-
 fn angle_slider(cx: &mut App, limit: f32) -> Entity<SliderState> {
     cx.new(|_| SliderState::new().min(-limit).max(limit).step(1.).default_value(0.))
 }
@@ -273,7 +265,7 @@ impl EncoderWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let target = choice(TARGETS.map(Target::name), window, cx);
         let layout = choice(["Automatic"].into_iter().chain(LAYOUTS.map(|l| l.name())), window, cx);
-        let stereo = choice(STEREO_MODES.map(stereo_label), window, cx);
+        let stereo = choice(STEREO_MODES.map(StereoMode::label), window, cx);
         let (yaw, pitch, roll) = (angle_slider(cx, 180.), angle_slider(cx, 90.), angle_slider(cx, 180.));
         let mut subscriptions: Vec<_> = [&target, &layout, &stereo]
             .into_iter()
@@ -395,13 +387,7 @@ impl EncoderWindow {
     fn output(&self, cx: &App) -> Option<PathBuf> {
         let target = self.selected_target(cx);
         if let Some(chosen) = &self.chosen_output {
-            let has_target_extension = chosen.extension().is_some_and(|e| TARGETS.iter().any(|t| e.eq_ignore_ascii_case(t.extension())));
-            if has_target_extension {
-                return Some(chosen.with_extension(target.extension()));
-            }
-            let mut path = chosen.clone().into_os_string();
-            path.push(format!(".{}", target.extension()));
-            return Some(path.into());
+            return Some(target.output_for(chosen));
         }
         target.default_output(&self.spatial.as_ref()?.path, self.video.as_ref().map(|s| s.path.as_path()))
     }
@@ -703,7 +689,7 @@ impl EncoderWindow {
             _ => None,
         };
         let shown = match detected {
-            Some(layout) => format!("Automatic ({})", short_name(layout)).into(),
+            Some(layout) => format!("Automatic ({})", layout.short_name()).into(),
             None => self.layout.names[selected(&self.layout, cx)].clone(),
         };
         let guessed = matches!(detected, Some(Layout::AmbiX1 | Layout::AmbiX2));
@@ -739,7 +725,7 @@ impl EncoderWindow {
                 this.view_open = !this.view_open;
                 cx.notify();
             }));
-        let summary = div().text_color(palette.muted).child(view_summary(view));
+        let summary = div().text_color(palette.muted).child(view.summary());
         let toggle = match look {
             Look::Mac => toggle.child(mark).child(div().flex_1().child("Initial view")).child(summary),
             _ => toggle.child(div().flex_1().child("Initial view")).child(summary).child(mark),
@@ -764,11 +750,7 @@ impl EncoderWindow {
         };
         let folder = format!("In {}", path.parent().map(home_relative).unwrap_or_default());
         let Some(Ok(Check { layout: Some(_), resampled, .. })) = &self.check else { return folder };
-        let channels = match target {
-            Target::BFormat(layout) => plural(layout.channels() as usize, "channel"),
-            Target::YouTube if self.head_locked.is_some() => "6 channels: 4 spatial + 2 head-locked".into(),
-            Target::YouTube => "4 channels".into(),
-        };
+        let channels = target.channel_summary(self.head_locked.is_some());
         let resampled = if *resampled { ", resampled to 48 kHz" } else { "" };
         format!("{folder} · {channels}{resampled}")
     }
@@ -989,22 +971,6 @@ fn caption(text: String, color: Hsla, look: Look) -> Div {
     div().px_3().pb_2().text_size(look.caption_size()).text_color(color).child(text)
 }
 
-fn short_name(layout: Layout) -> &'static str {
-    layout.name().trim_start_matches("B-format ")
-}
-
-fn view_summary(view: InitialView) -> String {
-    let parts: Vec<String> = [("Yaw", view.yaw), ("pitch", view.pitch), ("roll", view.roll)]
-        .into_iter()
-        .filter(|(_, angle)| angle.round() != 0.0)
-        .map(|(name, angle)| format!("{name} {angle:.0}°"))
-        .collect();
-    match parts.is_empty() {
-        true => "Straight ahead".into(),
-        false => capitalize(&parts.join(", ")),
-    }
-}
-
 fn home_relative(dir: &Path) -> String {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
     match home.as_deref().and_then(|home| dir.strip_prefix(home).ok()) {
@@ -1032,14 +998,6 @@ fn capitalize(text: &str) -> String {
 
 fn plural(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
-}
-
-fn format_size(bytes: u64) -> String {
-    match bytes {
-        b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / (1u64 << 30) as f64),
-        b if b >= 1 << 20 => format!("{:.0} MB", b as f64 / (1u64 << 20) as f64),
-        b => format!("{} KB", b.div_ceil(1 << 10)),
-    }
 }
 
 fn settings_dir() -> Option<PathBuf> {

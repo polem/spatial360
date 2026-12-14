@@ -3,3 +3,6 @@ docs/node_modules/
 docs/.vuepress/dist/
 docs/.vuepress/.temp/
 docs/.vuepress/.cache/
+web/node_modules/
+web/dist/
+web/src/wasm/

@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 use crate::tools::tool;
-use crate::{Result, spawn_error, tool_error};
+use crate::{Error, Result, spawn_error, tool_error};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Media {
@@ -72,28 +72,43 @@ pub fn probe(path: &Path) -> Result<Media> {
     Ok(media)
 }
 
+/// ffprobe arguments before the file name; `Media::from_json` reads their output.
+pub const FFPROBE_ARGS: [&str; 6] =
+    ["-v", "error", "-of", "json", "-show_entries", "stream=codec_type,channels,sample_rate,width,height,r_frame_rate,duration"];
+
+impl Media {
+    /// ffprobe's JSON; a file with no stream is not media.
+    pub fn from_json(json: &[u8]) -> Result<Media> {
+        let media: Media = serde_json::from_slice(json)?;
+        match media.streams.is_empty() {
+            true => Err(Error::Unsupported("not an audio or video file".into())),
+            false => Ok(media),
+        }
+    }
+}
+
 fn run_ffprobe(path: &Path) -> Result<Media> {
     let out = tool("ffprobe")
-        .args([
-            "-v", "error", "-of", "json", "-show_entries",
-            "stream=codec_type,channels,sample_rate,width,height,r_frame_rate,duration",
-        ])
+        .args(FFPROBE_ARGS)
         .arg(path)
         .output()
         .map_err(|source| spawn_error("ffprobe", source))?;
     if !out.status.success() {
         return Err(tool_error("ffprobe", &out.stderr));
     }
-    Ok(serde_json::from_slice(&out.stdout)?)
+    Media::from_json(&out.stdout)
 }
 
 fn clock(seconds: f64) -> String {
     format!("{:02}:{:06.3}", (seconds / 60.0) as u32, seconds % 60.0)
 }
 
-/// One-line summary of a media file, e.g. `4 ch · 48 kHz · 03:12.480`.
 pub fn describe(path: &Path) -> Result<String> {
-    let media = probe(path)?;
+    Ok(summary(&probe(path)?))
+}
+
+/// One-line summary of a media file, e.g. `4 ch · 48 kHz · 03:12.480`.
+pub fn summary(media: &Media) -> String {
     let mut parts = Vec::new();
     if let Some(v) = media.video() {
         parts.extend(v.width.zip(v.height).map(|(w, h)| format!("{w}×{h}")));
@@ -104,5 +119,5 @@ pub fn describe(path: &Path) -> Result<String> {
         parts.extend(a.sample_rate().map(|r| format!("{} kHz", r as f64 / 1000.0)));
         parts.extend(a.duration().map(clock));
     }
-    Ok(parts.join(" · "))
+    parts.join(" · ")
 }

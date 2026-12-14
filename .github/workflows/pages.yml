@@ -1,9 +1,10 @@
 name: Docs
 
+# Pages serves one artifact, so the guide and the web app deploy together.
 on:
   push:
     branches: [main]
-    paths: [docs/**, .github/workflows/pages.yml]
+    paths: [docs/**, web/**, crates/core/**, crates/web/**, assets/**, Cargo.toml, Cargo.lock, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -15,10 +16,6 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
-defaults:
-  run:
-    working-directory: docs
-
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -27,9 +24,27 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: docs/package.json
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run build
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+
+      - name: Guide
+        working-directory: docs
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run build
+
+      - name: Web app
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bun run check
+          cp -R dist ../docs/.vuepress/dist/app
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: docs/.vuepress/dist

@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fmt;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::isobmff::{Inspection, inject, inspect};
 use crate::layout::Layout;
-use crate::probe::probe;
+use crate::probe::{Media, probe};
 use crate::spherical::{InitialView, StereoMode};
 use crate::target::Target;
 use crate::validate::{Issue, Severity, validate};
@@ -57,7 +58,8 @@ pub struct Report {
 }
 
 impl Job {
-    fn ffmpeg(&self, layout: Layout, target: &Path) -> Command {
+    /// ffmpeg arguments that mux this job into `target`, at ffmpeg's default log level.
+    pub fn ffmpeg_args(&self, layout: Layout, target: &Path) -> Vec<OsString> {
         let output_pan = self.target.output_pan().map_or(String::new(), |pan| format!(",{pan}"));
         let chain = format!("aresample={SAMPLE_RATE},{}{output_pan}", layout.foa_pan());
         let has_video = self.target.has_video();
@@ -70,21 +72,26 @@ impl Job {
             ),
             None => format!("[{spatial}:a]{chain}[a]"),
         };
-        let mut cmd = tool("ffmpeg");
-        cmd.args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1"]);
+        let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-y"].map(OsString::from).into();
         for input in self.video.iter().chain([&self.spatial]).chain(&self.head_locked) {
-            cmd.arg("-i").arg(input);
+            args.extend(["-i".into(), input.into()]);
         }
-        cmd.args(["-filter_complex", &filter]);
+        args.extend(["-filter_complex".into(), filter.into()]);
         if has_video {
-            cmd.args(["-map", "0:v:0", "-c:v", "copy"]);
+            args.extend(["-map", "0:v:0", "-c:v", "copy"].map(OsString::from));
         }
-        cmd.args(["-map", "[a]", "-c:a", "pcm_s24le", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact"])
-            .args(["-f", self.target.extension()]);
+        args.extend(["-map", "[a]", "-c:a", "pcm_s24le", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-f"].map(OsString::from));
+        args.push(self.target.extension().into());
         if !has_video {
-            cmd.args(["-rf64", "auto"]);
+            args.extend(["-rf64", "auto"].map(OsString::from));
         }
-        cmd.arg(target);
+        args.push(target.into());
+        args
+    }
+
+    fn ffmpeg(&self, layout: Layout, target: &Path) -> Command {
+        let mut cmd = tool("ffmpeg");
+        cmd.args(["-loglevel", "error", "-nostats", "-progress", "pipe:1"]).args(self.ffmpeg_args(layout, target));
         cmd
     }
 }
@@ -113,17 +120,22 @@ pub fn check(job: &Job) -> Result<Check> {
         (spatial, head_locked, video.map(|h| h.join().expect("probe thread panicked")))
     });
     let (spatial, head_locked, video) = (spatial?, head_locked.transpose()?, video.transpose()?);
+    Ok(check_media(job, &spatial, head_locked.as_ref(), video.as_ref()))
+}
+
+/// `check` for inputs already probed.
+pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, video: Option<&Media>) -> Check {
     let layout = job.layout.or_else(|| spatial.audio()?.channels.and_then(Layout::detect));
-    let issues = validate(job, layout, &spatial, head_locked.as_ref(), video.as_ref());
-    let resampled = [Some(&spatial), head_locked.as_ref().filter(|_| job.target.has_video())]
+    let issues = validate(job, layout, spatial, head_locked, video);
+    let resampled = [Some(spatial), head_locked.filter(|_| job.target.has_video())]
         .into_iter()
         .flatten()
         .any(|m| m.audio().is_some_and(|a| a.sample_rate() != Some(SAMPLE_RATE)));
-    let duration = match &video {
+    let duration = match video {
         Some(v) => v.video().and_then(|s| s.duration()),
         None => spatial.audio().and_then(|s| s.duration()),
     };
-    Ok(Check { layout, resampled, issues, duration })
+    Check { layout, resampled, issues, duration }
 }
 
 /// Setting `cancel` stops ffmpeg and returns `Error::Cancelled`.
@@ -201,9 +213,13 @@ fn report_progress(
 }
 
 fn verify(job: &Job, path: &Path) -> Result<Option<Inspection>> {
+    verify_media(job, &probe(path)?, || inspect(path))
+}
+
+/// Checks a written file from its probe, then for a video target the metadata `inspect` reads back.
+pub fn verify_media(job: &Job, media: &Media, inspect: impl FnOnce() -> Result<Inspection>) -> Result<Option<Inspection>> {
     let head_locked = job.head_locked.is_some();
     let channels = if head_locked { 6 } else { 4 };
-    let media = probe(path)?;
     let audio = media.audio();
     let (found_channels, found_rate) = (audio.and_then(|a| a.channels), audio.and_then(|a| a.sample_rate()));
     if (found_channels, found_rate) != (Some(channels), Some(SAMPLE_RATE)) {
@@ -212,7 +228,7 @@ fn verify(job: &Job, path: &Path) -> Result<Option<Inspection>> {
     if !job.target.has_video() {
         return Ok(None);
     }
-    let found = inspect(path)?;
+    let found = inspect()?;
     let want = job.initial_view;
     let written_as_asked =
         |v: &InitialView| [(v.yaw, want.yaw), (v.pitch, want.pitch), (v.roll, want.roll)].iter().all(|(a, b)| (a - b).abs() < 1e-3);

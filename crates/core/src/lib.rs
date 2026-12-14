@@ -8,11 +8,11 @@ mod target;
 mod tools;
 mod validate;
 
-pub use encode::{Check, Job, Progress, Report, check, encode};
-pub use probe::describe;
-pub use isobmff::{Inspection, inspect};
+pub use encode::{Check, Job, Progress, Report, check, check_media, encode, verify_media};
+pub use probe::{FFPROBE_ARGS, Media, describe, summary};
+pub use isobmff::{Inspection, Rewrite, inspect, inspect_from, plan_injection};
 pub use layout::{LAYOUTS, Layout};
-pub use sort::{Role, Sorted, sort_inputs};
+pub use sort::{Role, Sorted, sort_inputs, sort_probed};
 pub use spherical::{InitialView, STEREO_MODES, StereoMode};
 pub use target::{TARGETS, Target};
 pub use tools::{set_tool_dir, tool_dir, tools_bundled};
@@ -43,6 +43,15 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// A file size the way file managers show it: `25 MB`, `1.4 GB`.
+pub fn format_size(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / (1u64 << 30) as f64),
+        b if b >= 1 << 20 => format!("{:.0} MB", b as f64 / (1u64 << 20) as f64),
+        b => format!("{} KB", b.div_ceil(1 << 10)),
+    }
+}
 
 fn parse_id<T: Copy>(all: &[T], id: fn(T) -> &'static str, what: &str, s: &str) -> std::result::Result<T, String> {
     all.iter().copied().find(|v| id(*v) == s).ok_or_else(|| {

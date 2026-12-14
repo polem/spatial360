@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::Layout;
-use crate::probe::probe;
+use crate::probe::{Media, probe};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -30,12 +30,17 @@ pub struct Sorted {
 /// Places dropped files by content: a video stream makes a video, 2 channels head-locked stereo,
 /// 4, 9 or 16 channels spatial audio. The last file for a role wins.
 pub fn sort_inputs(paths: &[PathBuf]) -> Sorted {
+    sort_probed(paths.iter().map(|path| (path.clone(), probe(path).ok())))
+}
+
+/// `sort_inputs` for files already probed; `None` stands for a file ffprobe could not read.
+pub fn sort_probed(files: impl IntoIterator<Item = (PathBuf, Option<Media>)>) -> Sorted {
     let mut sorted = Sorted::default();
-    for path in paths {
-        let role = match probe(path) {
-            Err(_) => Err("not an audio or video file".to_string()),
-            Ok(media) if media.video().is_some() => Ok(Role::Video),
-            Ok(media) => match media.audio().and_then(|a| a.channels) {
+    for (path, media) in files {
+        let role = match media {
+            None => Err("not an audio or video file".to_string()),
+            Some(media) if media.video().is_some() => Ok(Role::Video),
+            Some(media) => match media.audio().and_then(|a| a.channels) {
                 Some(2) => Ok(Role::HeadLocked),
                 Some(n) if Layout::detect(n).is_some() => Ok(Role::Spatial),
                 Some(n) => Err(format!("{n} channels (need 4, 9 or 16)")),
@@ -48,9 +53,9 @@ pub fn sort_inputs(paths: &[PathBuf]) -> Sorted {
                     let (_, earlier) = sorted.placed.remove(i);
                     sorted.unused.push((earlier, format!("only one {}", role.noun())));
                 }
-                sorted.placed.push((role, path.clone()));
+                sorted.placed.push((role, path));
             }
-            Err(reason) => sorted.unused.push((path.clone(), reason)),
+            Err(reason) => sorted.unused.push((path, reason)),
         }
     }
     sorted

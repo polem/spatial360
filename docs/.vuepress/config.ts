@@ -17,10 +17,12 @@ export default defineUserConfig({
     logo: '/icon.png',
     navbar: [
       { text: 'Guide', link: '/guide.html' },
+      { text: 'Web app', link: 'https://polem.github.io/spatial360/app/' },
       { text: 'Download', link: `${repo}/releases/latest` },
     ],
     sidebar: [
       { text: 'Install', link: '/install.html' },
+      { text: 'Web app', link: '/web.html' },
       { text: 'Guide', link: '/guide.html' },
       { text: 'Output formats', link: '/formats.html' },
       { text: 'Command line', link: '/cli.html' },

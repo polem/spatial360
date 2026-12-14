@@ -54,6 +54,11 @@ impl Layout {
         }
     }
 
+    /// The name without its `B-format ` prefix, for lists that are all B-format.
+    pub fn short_name(self) -> &'static str {
+        self.name().trim_start_matches("B-format ")
+    }
+
     pub fn id(self) -> &'static str {
         match self {
             Layout::AmbiX1 => "ambix-first",

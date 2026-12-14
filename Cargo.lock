@@ -6409,6 +6409,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "spatial360-web"
+version = "0.4.0"
+dependencies = [
+ "js-sys",
+ "serde",
+ "serde_json",
+ "spatial360-core",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

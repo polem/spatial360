@@ -50,6 +50,27 @@ impl Target {
         Some(source.with_file_name(format!("{stem}_{suffix}.{}", self.extension())))
     }
 
+    /// A name the user typed, with this target's extension: it replaces a target extension and
+    /// is appended to anything else, so `take.2` stays `take.2.mov`.
+    pub fn output_for(self, chosen: &Path) -> PathBuf {
+        let has_target_extension = chosen.extension().is_some_and(|e| TARGETS.iter().any(|t| e.eq_ignore_ascii_case(t.extension())));
+        if has_target_extension {
+            return chosen.with_extension(self.extension());
+        }
+        let mut path = chosen.as_os_str().to_owned();
+        path.push(format!(".{}", self.extension()));
+        path.into()
+    }
+
+    /// The written channels, e.g. `6 channels: 4 spatial + 2 head-locked`.
+    pub fn channel_summary(self, head_locked: bool) -> String {
+        match self {
+            Target::BFormat(layout) => format!("{} channels", layout.channels()),
+            Target::YouTube if head_locked => "6 channels: 4 spatial + 2 head-locked".into(),
+            Target::YouTube => "4 channels".into(),
+        }
+    }
+
     /// ffmpeg `pan` filter turning first-order ambiX into this target's channel layout.
     pub(crate) fn output_pan(self) -> Option<&'static str> {
         match self {
@@ -64,5 +85,16 @@ impl FromStr for Target {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         parse_id(&TARGETS, Target::id, "output format", s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_name_gets_the_target_extension_unless_it_has_its_own() {
+        assert_eq!(Target::YouTube.output_for(Path::new("clip.wav")), Path::new("clip.mov"));
+        assert_eq!(Target::YouTube.output_for(Path::new("take.2")), Path::new("take.2.mov"));
     }
 }

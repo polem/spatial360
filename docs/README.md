@@ -11,6 +11,9 @@ hero:
     - text: Download
       link: https://github.com/polem/spatial360/releases/latest
       theme: brand
+    - text: Use it in your browser
+      link: https://polem.github.io/spatial360/app/
+      theme: alt
     - text: Read the guide
       link: /guide.html
       theme: alt
