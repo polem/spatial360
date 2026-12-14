@@ -1,0 +1,20 @@
+{
+  "name": "spatial360-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vuepress dev .",
+    "build": "vuepress build .",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "@vuepress/bundler-vite": "2.0.0-rc.33",
+    "@vuepress/theme-default": "2.0.0-rc.144",
+    "sass-embedded": "1.109.0",
+    "typescript": "7.0.2",
+    "vue": "3.5.47",
+    "vuepress": "2.0.0-rc.33"
+  },
+  "packageManager": "bun@1.4.3"
+}

@@ -6,13 +6,15 @@ Package spatial audio for 360° video. A desktop app and a CLI in Rust, with a
 GPUI interface that follows the flow of the discontinued Facebook 360 Spatial
 Workstation Encoder and the conventions of each OS (macOS, Windows 11, GNOME).
 
+User guide: <https://polem.github.io/spatial360/>
+
 <p>
-  <img src="docs/macos.png" width="400" alt="macOS, light: YouTube output ready to encode">
-  <img src="docs/finished.png" width="400" alt="macOS, dark: encode finished, with Show in Finder">
+  <img src="docs/public/macos.png" width="400" alt="macOS, light: spatial mix, narration and video ready to encode">
+  <img src="docs/public/finished.png" width="400" alt="macOS, dark: encode finished, with Show in Finder">
 </p>
 <p>
-  <img src="docs/windows.png" width="400" alt="Windows 11 look: B-format WAV output, video section collapsed">
-  <img src="docs/gnome.png" width="400" alt="GNOME look: YouTube output">
+  <img src="docs/public/windows.png" width="400" alt="Windows 11: B-format FuMa WAV output, video section folded away">
+  <img src="docs/public/gnome.png" width="400" alt="GNOME, dark: YouTube output">
 </p>
 
 ## What it does
@@ -108,6 +110,10 @@ cargo test -p spatial360-core        # integration tests, use ffmpeg
   zips, the `.deb` and the Linux archives, and publishes them on GitHub.
 - **Screenshots:** `cargo run -p spatial360-app --example screenshot` renders
   the window offscreen to a PNG, in any OS look and appearance.
+
+- **User guide:** a VuePress site in `docs/`, built with Bun
+  (`bun install && bun run dev` there) and published to GitHub Pages on every
+  push to `main` that touches it.
 
 The design notes and roadmap are in [SPEC.md](SPEC.md).
 
