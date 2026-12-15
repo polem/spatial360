@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "spatial360-app") | .version')
 
-cargo build --profile ship -p spatial360-app -p spatial360
+SPATIAL360_UPDATE_EXPLANATION="Spatial360 is updated by your package manager." \
+  cargo build --profile ship -p spatial360-app -p spatial360
 
 root=target/deb/spatial360
 rm -rf target/deb

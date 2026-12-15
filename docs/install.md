@@ -31,7 +31,7 @@ The `.zip` is the portable version: extract it anywhere and run
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install ./spatial360_0.4.1_amd64.deb
+sudo apt install ./spatial360_0.5.0_amd64.deb
 ```
 
 ffmpeg 4.4 or later is installed from your distribution with it.
@@ -48,3 +48,11 @@ computer. The app looks for it in your `PATH`, then in the usual install
 folders such as Homebrew's. If it finds none, a banner asks you to locate the
 folder that holds `ffmpeg` and `ffprobe`. You can change that folder at any
 time with **File → Locate ffmpeg…**.
+
+## Updates
+
+When it opens, and once a day while it stays open, the app asks GitHub for the
+latest release and shows a banner when a newer one is out; **Download** opens
+the release page. The request sends nothing but your computer's IP address,
+which GitHub sees. On macOS, **Spatial360 → Check for Updates…** checks right
+away. The `.deb` package does not check: your package manager updates it.

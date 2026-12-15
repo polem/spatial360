@@ -16,6 +16,6 @@ fn main() {
 }
 
 fn open(cx: &mut App) {
-    spatial360_app::open_window(cx, |_, _, _| {}).detach_and_log_err(cx);
+    spatial360_app::open_window(cx, |view, _, cx| view.update(cx, |view, cx| view.poll_updates(cx))).detach_and_log_err(cx);
     cx.activate(true);
 }

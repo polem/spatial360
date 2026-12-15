@@ -11,6 +11,8 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "runtime_shaders"] }
 gpui-component = "=0.13.0"
 smol = "2"
+ureq = { version = "3.6.0", features = ["json"] }
+serde = { version = "1.0.230", features = ["derive"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 muda = { version = "0.20", default-features = false }

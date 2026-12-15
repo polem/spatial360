@@ -15,7 +15,11 @@ use spatial360_core::{
     describe, encode, format_size, set_tool_dir, sort_inputs, tool_dir,
 };
 
-actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, Quit]);
+actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, CheckForUpdates, Quit]);
+
+mod update;
+
+const YOUTUBE_HELP: &str = "https://polem.github.io/spatial360/guide.html#upload-to-youtube";
 
 #[cfg(any(target_os = "macos", windows))]
 mod native_menu;
@@ -244,6 +248,7 @@ pub struct EncoderWindow {
     notice: Option<String>,
     /// Looked up when the window opens and when the user picks a folder, not on every frame.
     tool_dir: Option<PathBuf>,
+    update: Option<update::Release>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -306,8 +311,61 @@ impl EncoderWindow {
             outcome: None,
             notice: None,
             tool_dir: tool_dir(),
+            update: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn poll_updates(&self, cx: &mut Context<Self>) {
+        if update::EXPLANATION.is_some() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                let found = cx.background_spawn(async { update::newer_release() }).await;
+                let shown = this.update(cx, |this, cx| {
+                    if let Ok(Some(release)) = found
+                        && load_setting("dismissed-update").as_deref() != Some(release.version.as_str())
+                    {
+                        this.update = Some(release);
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(update::CHECK_EVERY).await;
+            }
+        })
+        .detach();
+    }
+
+    fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if let Some(explanation) = update::EXPLANATION {
+            self.notice = Some(explanation.into());
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async { update::newer_release() }).await;
+            this.update(cx, |this, cx| {
+                match found {
+                    Ok(Some(release)) => this.update = Some(release),
+                    Ok(None) => this.notice = Some(format!("Spatial360 {} is the latest version.", update::CURRENT)),
+                    Err(e) => this.notice = Some(format!("Cannot check for updates: {e}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn dismiss_update(&mut self, cx: &mut Context<Self>) {
+        if let Some(release) = self.update.take() {
+            save_setting("dismissed-update", &release.version).ok();
+        }
+        cx.notify();
     }
 
     fn slot(&self, kind: SlotKind) -> Option<&Slot> {
@@ -572,6 +630,27 @@ impl EncoderWindow {
         )
     }
 
+    fn render_update(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let release = self.update.clone()?;
+        Some(
+            h_flex()
+                .p_3()
+                .gap_3()
+                .rounded(look.radius())
+                .border_1()
+                .border_color(cx.theme().button_primary)
+                .bg(palette.card)
+                .child(titled(
+                    format!("Spatial360 {} is available", release.version),
+                    format!("You have version {}.", update::CURRENT),
+                    palette.muted,
+                    look,
+                ))
+                .child(Button::new("download-update").label("Download").small().on_click(move |_, _, cx| cx.open_url(&release.url)))
+                .child(Button::new("dismiss-update").label("✕").ghost().xsmall().tooltip("Dismiss").on_click(cx.listener(|this, _, _, cx| this.dismiss_update(cx)))),
+        )
+    }
+
     fn render_notice(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let notice = self.notice.clone()?;
         Some(
@@ -761,7 +840,7 @@ impl EncoderWindow {
         let rule = || div().h(px(1.)).mx_3().bg(palette.border);
         let group = |title: &'static str, body: Div| v_flex().gap_1p5().child(div().pl_3().font_weight(FontWeight::SEMIBOLD).child(title)).child(body);
         let format = card().child(self.render_choice("Output format", &self.target, target.name().into(), look, palette, cx));
-        let form = v_flex().gap_4().children(self.render_tools_banner(look, palette, cx)).children(self.render_notice(look, palette, cx)).child(format);
+        let form = v_flex().gap_4().children(self.render_update(look, palette, cx)).children(self.render_tools_banner(look, palette, cx)).children(self.render_notice(look, palette, cx)).child(format);
 
         if [SlotKind::Spatial, SlotKind::HeadLocked, SlotKind::Video].iter().all(|kind| self.slot(*kind).is_none()) {
             let needs = match target.has_video() {
@@ -867,8 +946,16 @@ impl EncoderWindow {
             .on_click(cx.listener(|this, _, window, cx| this.encode(&Encode, window, cx)));
         match &self.outcome {
             Some(Ok((path, size))) => {
-                let checked = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mov")) { " · spatial metadata checked" } else { "" };
+                let video = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mov"));
+                let checked = if video { " · spatial metadata checked" } else { "" };
                 let reveal = path.clone();
+                let youtube = div()
+                    .id("youtube-help")
+                    .text_size(look.caption_size())
+                    .text_color(cx.theme().button_primary)
+                    .cursor_pointer()
+                    .child("Upload to YouTube")
+                    .on_click(|_, _, cx| cx.open_url(YOUTUBE_HELP));
                 return bar
                     .child(
                         h_flex()
@@ -876,7 +963,16 @@ impl EncoderWindow {
                             .min_w_0()
                             .gap_2()
                             .child(div().text_color(palette.success_mark).child("✓"))
-                            .child(titled(format!("{} is ready", file_name(path)), format!("{}{checked}", format_size(*size)), palette.muted, look)),
+                            .child(
+                                v_flex().flex_1().min_w_0().child(div().truncate().child(format!("{} is ready", file_name(path)))).child(
+                                    h_flex()
+                                        .gap_1()
+                                        .text_size(look.caption_size())
+                                        .text_color(palette.muted)
+                                        .child(format!("{}{checked}", format_size(*size)))
+                                        .when(video, |line| line.child("·").child(youtube)),
+                                ),
+                            ),
                     )
                     .child(Button::new("reveal").label(look.reveal()).on_click(move |_, _, cx| cx.reveal_path(&reveal)))
                     .child(encode);
@@ -929,6 +1025,7 @@ impl Render for EncoderWindow {
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(|this, _: &OpenFiles, _, cx| this.browse_files(cx)))
             .on_action(cx.listener(|this, _: &LocateTools, _, cx| this.choose_tool_dir(cx)))
+            .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| this.check_for_updates(cx)))
             .size_full()
             .border_2()
             .border_color(transparent_black())
@@ -1012,16 +1109,22 @@ fn settings_dir() -> Option<PathBuf> {
     Some(base?.join("Spatial360"))
 }
 
+fn load_setting(name: &str) -> Option<String> {
+    std::fs::read_to_string(settings_dir()?.join(name)).ok().filter(|text| !text.is_empty())
+}
+
+fn save_setting(name: &str, text: &str) -> std::io::Result<()> {
+    let settings = settings_dir().ok_or_else(|| std::io::Error::other("no settings folder for this user"))?;
+    std::fs::create_dir_all(&settings)?;
+    std::fs::write(settings.join(name), text)
+}
+
 fn load_tool_dir() -> Option<PathBuf> {
-    let text = std::fs::read_to_string(settings_dir()?.join("ffmpeg-dir")).ok()?;
-    Some(PathBuf::from(text)).filter(|dir| !dir.as_os_str().is_empty())
+    load_setting("ffmpeg-dir").map(PathBuf::from)
 }
 
 fn save_tool_dir(dir: &Path) -> std::io::Result<()> {
-    let text = dir.to_str().ok_or_else(|| std::io::Error::other("the folder name is not valid UTF-8"))?;
-    let settings = settings_dir().ok_or_else(|| std::io::Error::other("no settings folder for this user"))?;
-    std::fs::create_dir_all(&settings)?;
-    std::fs::write(settings.join("ffmpeg-dir"), text)
+    save_setting("ffmpeg-dir", dir.to_str().ok_or_else(|| std::io::Error::other("the folder name is not valid UTF-8"))?)
 }
 
 /// `Theme::change` reloads the theme, so the accent is applied again after every appearance change.
@@ -1063,7 +1166,11 @@ pub fn init(cx: &mut App) {
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus([
-        Menu::new("Spatial360").items([MenuItem::action("Quit Spatial360", Quit)]),
+        Menu::new("Spatial360").items([
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::separator(),
+            MenuItem::action("Quit Spatial360", Quit),
+        ]),
         Menu::new("File").items([
             MenuItem::action("Open Files…", OpenFiles),
             MenuItem::action("Locate ffmpeg…", LocateTools),
