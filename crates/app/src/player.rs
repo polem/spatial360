@@ -33,20 +33,16 @@ impl Player {
         std::thread::spawn(move || {
             let mut binaural = Binaural::default();
             let mut frames = Vec::new();
-            loop {
-                let more = audio.next(&mut frames).unwrap_or(false);
-                let whole = if more { frames.len() / (BLOCK * PREVIEW_CHANNELS) * BLOCK * PREVIEW_CHANNELS } else { frames.len() };
-                for block in frames[..whole].chunks(BLOCK * PREVIEW_CHANNELS) {
+            // A decoding error ends playback like the end of the file: the encode reports it properly.
+            while let Ok(true) = audio.next(&mut frames) {
+                for block in frames.chunks(BLOCK * PREVIEW_CHANNELS) {
                     let mut stereo = Vec::with_capacity(BLOCK * 2);
                     binaural.render(block, f32::from_bits(direction.load(Ordering::Relaxed)), &mut stereo);
                     if blocks.send(stereo).is_err() {
                         return;
                     }
                 }
-                frames.drain(..whole);
-                if !more {
-                    return;
-                }
+                frames.clear();
             }
         });
         let finished = Arc::new(AtomicBool::new(false));

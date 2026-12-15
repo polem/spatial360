@@ -1,8 +1,9 @@
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::isobmff::Inspection;
 use crate::layout::Layout;
+use crate::ports::Mux;
 use crate::probe::Media;
 use crate::spherical::{InitialView, StereoMode};
 use crate::target::Target;
@@ -65,13 +66,29 @@ pub struct Check {
 
 impl Check {
     pub fn is_valid(&self) -> bool {
-        self.layout.is_some() && self.issues.iter().all(|i| i.severity != Severity::Error)
+        self.valid_layout().is_some()
+    }
+
+    /// The layout to convert from, when nothing stops the encode.
+    pub fn valid_layout(&self) -> Option<Layout> {
+        self.layout.filter(|_| self.issues.iter().all(|i| i.severity != Severity::Error))
     }
 }
 
 impl Job {
     pub fn inputs(&self) -> impl Iterator<Item = &PathBuf> {
         [Some(&self.spatial), self.head_locked.as_ref(), self.video.as_ref()].into_iter().flatten()
+    }
+
+    /// Written channels: first-order ambiX, then the head-locked pair.
+    pub fn channels(&self) -> usize {
+        if self.head_locked.is_some() { 6 } else { 4 }
+    }
+
+    /// What a sink writes for this job at `output`; `video_codec` is the probed video's.
+    pub fn mux<'a>(&'a self, output: &'a Path, video_codec: Option<&'a str>) -> Mux<'a> {
+        let video = self.video.as_deref().filter(|_| self.target.has_video());
+        Mux { output, video, channels: self.channels(), container: self.target.container(), video_codec }
     }
 }
 
@@ -94,7 +111,7 @@ pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, vide
 /// Checks a written file from its probe, then for a video target the metadata `inspect` reads back.
 pub fn verify_media(job: &Job, media: &Media, inspect: impl FnOnce() -> Result<Inspection>) -> Result<Option<Inspection>> {
     let head_locked = job.head_locked.is_some();
-    let channels = if head_locked { 6 } else { 4 };
+    let channels = job.channels() as u32;
     let audio = media.audio.as_ref();
     let (found_channels, found_rate) = (audio.and_then(|a| a.channels), audio.and_then(|a| a.sample_rate));
     if (found_channels, found_rate) != (Some(channels), Some(SAMPLE_RATE)) {

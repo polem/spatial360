@@ -9,6 +9,10 @@ use spatial360_domain::{InitialView, Job, Layout, Media, Report, Result, Sink, S
 use spatial360_engine::inspect;
 use spatial360_ffmpeg::Ffmpeg;
 
+#[path = "../../../engine/tests/common/mod.rs"]
+mod common;
+use common::{channel_samples, dominant, magnitude};
+
 fn ffmpeg(args: &[&str], output: &Path) {
     let status = Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y"]).args(args).arg(output).status().unwrap();
     assert!(status.success(), "ffmpeg {args:?}");
@@ -49,29 +53,6 @@ fn ffmpeg_out(path: &Path, kind: &str, args: &[&str]) -> Vec<u8> {
         .output()
         .unwrap();
     out.stdout
-}
-
-fn channel_samples(path: &Path, channels: usize) -> Vec<Vec<f32>> {
-    let samples: Vec<f32> = ffmpeg_out(path, "a", &["-f", "f32le"]).as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-    (0..channels).map(|c| samples.iter().skip(c).step_by(channels).copied().collect()).collect()
-}
-
-/// Goertzel magnitude of `freq` in a 48 kHz signal.
-fn magnitude(signal: &[f32], freq: u32) -> f64 {
-    let coeff = 2.0 * (2.0 * std::f64::consts::PI * freq as f64 / 48_000.0).cos();
-    let (mut s1, mut s2) = (0.0, 0.0);
-    for &x in signal {
-        (s1, s2) = (x as f64 + coeff * s1 - s2, s1);
-    }
-    (s1 * s1 + s2 * s2 - coeff * s1 * s2).sqrt()
-}
-
-/// For each channel, the candidate frequency with the most energy.
-fn dominant(channels: &[Vec<f32>], candidates: &[u32]) -> Vec<u32> {
-    channels
-        .iter()
-        .map(|ch| candidates.iter().map(|&f| (magnitude(ch, f), f)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1)
-        .collect()
 }
 
 fn encode_with(job: &Job, sink: &dyn Sink) -> Result<Report> {

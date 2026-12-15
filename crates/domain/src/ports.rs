@@ -12,9 +12,40 @@ pub trait AudioIn: Send {
     fn read(&mut self, out: &mut Vec<f32>) -> Result<bool>;
 }
 
-/// Interleaved 24-bit samples, one `i32` each.
+/// Decoded audio held in memory, read a chunk at a time.
+pub struct InMemory {
+    channels: usize,
+    rate: u32,
+    samples: Vec<f32>,
+    at: usize,
+}
+
+impl InMemory {
+    pub fn new(channels: usize, rate: u32, samples: Vec<f32>) -> Self {
+        Self { channels, rate, samples, at: 0 }
+    }
+}
+
+impl AudioIn for InMemory {
+    fn channels(&self) -> usize {
+        self.channels
+    }
+
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn read(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        let end = self.samples.len().min(self.at + 4096 * self.channels);
+        out.extend_from_slice(&self.samples[self.at..end]);
+        self.at = end;
+        Ok(!out.is_empty())
+    }
+}
+
+/// Interleaved 24-bit little-endian PCM, as `pack_s24` makes it.
 pub trait AudioOut {
-    fn write(&mut self, samples: &[i32]) -> Result<()>;
+    fn write(&mut self, pcm: &[u8]) -> Result<()>;
     /// Completes the file; dropping an `AudioOut` without finishing abandons it.
     fn finish(self: Box<Self>) -> Result<()>;
 }
@@ -58,17 +89,11 @@ impl<A: Source, B: Source> Source for Prefer<A, B> {
     }
 
     fn probe(&self, path: &Path) -> Result<Media> {
-        match self.0.supports(path) {
-            true => self.0.probe(path),
-            false => self.1.probe(path),
-        }
+        if self.0.supports(path) { self.0.probe(path) } else { self.1.probe(path) }
     }
 
     fn audio(&self, path: &Path) -> Result<Box<dyn AudioIn>> {
-        match self.0.supports(path) {
-            true => self.0.audio(path),
-            false => self.1.audio(path),
-        }
+        if self.0.supports(path) { self.0.audio(path) } else { self.1.audio(path) }
     }
 }
 
@@ -78,9 +103,6 @@ impl<A: Sink, B: Sink> Sink for Prefer<A, B> {
     }
 
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>> {
-        match self.0.supports(mux) {
-            true => self.0.open(mux),
-            false => self.1.open(mux),
-        }
+        if self.0.supports(mux) { self.0.open(mux) } else { self.1.open(mux) }
     }
 }

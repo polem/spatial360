@@ -142,21 +142,18 @@ async function decode(path: string): Promise<Float32Array> {
   return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)
 }
 
-export async function encode(job: JobSpec, layout: string, onProgress: (fraction: number) => void): Promise<Blob> {
+/** `probes` are the inputs' ffprobe JSON, as `add` returned them. */
+export async function encode(
+  job: JobSpec,
+  layout: string,
+  probes: { spatial: string; headLocked?: string },
+  onProgress: (fraction: number) => void,
+): Promise<Blob> {
   await loaded
   const output = `/${job.output}`
   const spec = JSON.stringify({ ...job, output })
-  const spatialProbe = await probe(job.spatial)
-  const headLockedProbe = job.headLocked ? await probe(job.headLocked) : null
-  if (spatialProbe === null || (job.headLocked && headLockedProbe === null)) throw new Error('an input cannot be read')
-  const pcm = core.render(
-    spec,
-    layout,
-    await decode(job.spatial),
-    spatialProbe,
-    job.headLocked ? await decode(job.headLocked) : undefined,
-    headLockedProbe ?? undefined,
-  )
+  const headLocked = job.headLocked ? await decode(job.headLocked) : undefined
+  const pcm = core.render(spec, layout, await decode(job.spatial), probes.spatial, headLocked, probes.headLocked)
   const audio = `/audio-${next++}.s24`
   await ffmpeg.writeFile(audio, pcm)
   const progress = ({ progress }: { progress: number }) => onProgress(Math.min(Math.max(progress, 0), 1))

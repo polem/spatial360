@@ -53,9 +53,9 @@
   const outputName = $derived(inputs ? engine.outputName({ ...inputs, ...view }, chosenName) : null)
   const spec = $derived<JobSpec | null>(inputs && outputName ? { ...inputs, ...view, output: outputName } : null)
 
+  const probeOf = (path: string | null) => (path ? (Object.values(slots).find((s) => s?.path === path)?.probe ?? undefined) : undefined)
   const check = $derived.by(() => {
     if (!spec || !slots.Spatial?.probe) return null
-    const probeOf = (path: string | null) => (path ? (Object.values(slots).find((s) => s?.path === path)?.probe ?? undefined) : undefined)
     return engine.check(spec, slots.Spatial.probe, probeOf(spec.headLocked), probeOf(spec.video))
   })
 
@@ -122,13 +122,14 @@
   }
 
   async function encode() {
-    if (!spec || !check?.valid || !check.layout || locked || adding) return
+    if (!spec || !check?.valid || !check.layout || !slots.Spatial?.probe || locked || adding) return
     resetResult()
     notice = null
     const name = spec.output
     phase = { kind: 'encoding', fraction: 0 }
     try {
-      const blob = await engine.encode($state.snapshot(spec), check.layout.id, (fraction) => {
+      const probes = { spatial: slots.Spatial.probe, headLocked: probeOf(spec.headLocked) }
+      const blob = await engine.encode($state.snapshot(spec), check.layout.id, probes, (fraction) => {
         if (phase.kind === 'encoding') phase = { kind: 'encoding', fraction }
       })
       if (phase.kind === 'encoding') phase = { kind: 'done', url: URL.createObjectURL(blob), name, size: blob.size }

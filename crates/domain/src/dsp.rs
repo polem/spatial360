@@ -19,9 +19,12 @@ fn compose(first: ChannelMap, then: ChannelMap) -> ChannelMap {
     then.map(|(channel, gain)| (first[channel].0, first[channel].1 * gain))
 }
 
-/// A 24-bit sample from a float in −1…1, clipped.
-pub fn to_s24(sample: f32) -> i32 {
-    (sample * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32
+/// Appends `samples`, floats in −1…1, as clipped 24-bit little-endian PCM.
+pub fn pack_s24(samples: &[f32], out: &mut Vec<u8>) {
+    for sample in samples {
+        let value = (sample * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32;
+        out.extend_from_slice(&value.to_le_bytes()[..3]);
+    }
 }
 
 fn resample_error(e: impl std::fmt::Display) -> Error {
@@ -60,10 +63,11 @@ impl Resample {
     fn push(&mut self, input: &[f32], out: &mut Vec<f32>) -> Result<()> {
         self.consumed += (input.len() / self.channels) as u64;
         self.pending.extend_from_slice(input);
-        while self.pending.len() / self.channels >= self.fft.input_frames_next() {
-            let used = self.process(out)?;
-            self.pending.drain(..used * self.channels);
+        let mut start = 0;
+        while (self.pending.len() - start) / self.channels >= self.fft.input_frames_next() {
+            start += self.process(start, out)? * self.channels;
         }
+        self.pending.drain(..start);
         Ok(())
     }
 
@@ -72,7 +76,7 @@ impl Resample {
         let total = (self.consumed * self.to + self.from / 2) / self.from;
         while self.produced < total {
             self.pending.resize(self.fft.input_frames_next() * self.channels, 0.0);
-            self.process(out)?;
+            self.process(0, out)?;
             self.pending.clear();
         }
         out.truncate(out.len() - (self.produced - total) as usize * self.channels);
@@ -80,10 +84,10 @@ impl Resample {
         Ok(())
     }
 
-    /// Resamples one chunk from the start of `pending`; returns the input frames used.
-    fn process(&mut self, out: &mut Vec<f32>) -> Result<usize> {
+    /// Resamples one chunk of `pending` from sample `start`; returns the input frames used.
+    fn process(&mut self, start: usize, out: &mut Vec<f32>) -> Result<usize> {
         let (channels, frames) = (self.channels, self.fft.input_frames_next());
-        let input = InterleavedSlice::new(&self.pending[..frames * channels], channels, frames).map_err(resample_error)?;
+        let input = InterleavedSlice::new(&self.pending[start..start + frames * channels], channels, frames).map_err(resample_error)?;
         let room = self.scratch.len() / channels;
         let mut output = InterleavedSlice::new_mut(&mut self.scratch, channels, room).map_err(resample_error)?;
         let (used, made) = self.fft.process_into_buffer(&input, &mut output, None).map_err(resample_error)?;
@@ -109,7 +113,7 @@ struct Lane {
 
 impl Lane {
     fn new(input: Box<dyn AudioIn>, map: Option<ChannelMap>, rate: u32) -> Result<Self> {
-        let channels = map.map_or(input.channels(), |m| m.len());
+        let channels = if map.is_some() { 4 } else { input.channels() };
         let resample = (input.rate() != rate).then(|| Resample::new(input.rate(), rate, channels)).transpose()?;
         Ok(Self { input, map, resample, read: Vec::new(), mapped: Vec::new(), ready: Vec::new(), channels, ended: false })
     }
@@ -160,7 +164,7 @@ pub struct Converter {
 
 impl Converter {
     fn new(map: ChannelMap, spatial: Box<dyn AudioIn>, head_locked: Option<Box<dyn AudioIn>>, rate: u32, padding: usize) -> Result<Self> {
-        let needed = map.iter().map(|(channel, _)| channel + 1).max().unwrap_or_default();
+        let needed = map.iter().map(|(channel, _)| channel + 1).max().expect("a map has four channels");
         if spatial.channels() < needed {
             return Err(Error::Unsupported(format!("spatial audio has {} channels, needs at least {needed}", spatial.channels())));
         }
@@ -182,10 +186,6 @@ impl Converter {
         Self::new(layout.foa_map(), spatial, head_locked, rate, padding)
     }
 
-    pub fn channels(&self) -> usize {
-        self.spatial.channels + self.head_locked.as_ref().map_or(self.padding, |h| h.channels)
-    }
-
     /// Appends the next interleaved frames to `out`; `false` once everything has been converted.
     pub fn next(&mut self, out: &mut Vec<f32>) -> Result<bool> {
         self.spatial.fill(CHUNK)?;
@@ -198,12 +198,17 @@ impl Converter {
             return Ok(false);
         }
         let width = self.spatial.channels;
-        for frame in self.spatial.ready[..frames * width].chunks_exact(width).enumerate() {
-            out.extend_from_slice(frame.1);
-            match &self.head_locked {
-                Some(h) => out.extend_from_slice(&h.ready[frame.0 * 2..frame.0 * 2 + 2]),
-                None => out.extend(std::iter::repeat_n(0.0, self.padding)),
-            }
+        let spatial = &self.spatial.ready[..frames * width];
+        match &self.head_locked {
+            None if self.padding == 0 => out.extend_from_slice(spatial),
+            None => spatial.chunks_exact(width).for_each(|frame| {
+                out.extend_from_slice(frame);
+                out.extend(std::iter::repeat_n(0.0, self.padding));
+            }),
+            Some(h) => spatial.chunks_exact(width).zip(h.ready.as_chunks::<2>().0).for_each(|(frame, pair)| {
+                out.extend_from_slice(frame);
+                out.extend_from_slice(pair);
+            }),
         }
         self.spatial.ready.drain(..frames * width);
         if let Some(h) = &mut self.head_locked {
@@ -216,28 +221,7 @@ impl Converter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Frames handed out in one read.
-    struct Frames {
-        channels: usize,
-        rate: u32,
-        samples: Vec<f32>,
-    }
-
-    impl AudioIn for Frames {
-        fn channels(&self) -> usize {
-            self.channels
-        }
-
-        fn rate(&self) -> u32 {
-            self.rate
-        }
-
-        fn read(&mut self, out: &mut Vec<f32>) -> Result<bool> {
-            out.append(&mut self.samples);
-            Ok(!out.is_empty())
-        }
-    }
+    use crate::ports::InMemory;
 
     fn convert(mut converter: Converter) -> Vec<f32> {
         let mut out = Vec::new();
@@ -247,7 +231,7 @@ mod tests {
 
     #[test]
     fn fuma_is_reordered_to_acn_with_w_raised_3_db() {
-        let spatial = Frames { channels: 4, rate: 48_000, samples: vec![0.5, 0.1, 0.2, 0.3] }; // W X Y Z
+        let spatial = InMemory::new(4, 48_000, vec![0.5, 0.1, 0.2, 0.3]); // W X Y Z
         let converter = Converter::preview(Layout::FuMa1, Box::new(spatial), None, 48_000).unwrap();
 
         let out = convert(converter);
@@ -258,8 +242,8 @@ mod tests {
 
     #[test]
     fn third_order_keeps_its_first_four_channels_then_the_head_locked_pair() {
-        let spatial = Frames { channels: 16, rate: 48_000, samples: (0..16).map(|c| c as f32 / 100.0).collect() };
-        let head_locked = Frames { channels: 2, rate: 48_000, samples: vec![0.5, 0.6] };
+        let spatial = InMemory::new(16, 48_000, (0..16).map(|c| c as f32 / 100.0).collect());
+        let head_locked = InMemory::new(2, 48_000, vec![0.5, 0.6]);
         let converter = Converter::preview(Layout::AmbiX3, Box::new(spatial), Some(Box::new(head_locked)), 48_000).unwrap();
 
         assert_eq!(convert(converter), [0.0, 0.01, 0.02, 0.03, 0.5, 0.6]);
@@ -267,14 +251,18 @@ mod tests {
 
     #[test]
     fn resampling_keeps_the_length_in_time() {
-        let spatial = Frames { channels: 4, rate: 44_100, samples: vec![0.1; 44_100 * 4] };
+        let spatial = InMemory::new(4, 44_100, vec![0.1; 44_100 * 4]);
         let converter = Converter::preview(Layout::AmbiX1, Box::new(spatial), None, 48_000).unwrap();
 
         assert_eq!(convert(converter).len(), 48_000 * PREVIEW_CHANNELS);
     }
 
     #[test]
-    fn samples_are_rounded_to_24_bits_and_clipped() {
-        assert_eq!([to_s24(0.5), to_s24(-1.0), to_s24(1.0), to_s24(2.0)], [4_194_304, -8_388_608, 8_388_607, 8_388_607]);
+    fn samples_are_rounded_to_24_bits_little_endian_and_clipped() {
+        let mut pcm = Vec::new();
+
+        pack_s24(&[0.5, -1.0, 2.0], &mut pcm);
+
+        assert_eq!(pcm, [0x00, 0x00, 0x40, 0x00, 0x00, 0x80, 0xff, 0xff, 0x7f]);
     }
 }

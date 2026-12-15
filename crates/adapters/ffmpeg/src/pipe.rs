@@ -101,23 +101,20 @@ impl AudioIn for Decoder {
 pub struct Muxer {
     running: Running,
     stdin: Option<ChildStdin>,
-    bytes: Vec<u8>,
 }
 
 impl Muxer {
     pub fn spawn(args: &[OsString]) -> Result<Self> {
         let mut running = Running::spawn(args, Stdio::piped(), Stdio::null())?;
         let stdin = running.child.stdin.take();
-        Ok(Self { running, stdin, bytes: Vec::new() })
+        Ok(Self { running, stdin })
     }
 }
 
 impl AudioOut for Muxer {
-    fn write(&mut self, samples: &[i32]) -> Result<()> {
-        self.bytes.clear();
-        self.bytes.extend(samples.iter().flat_map(|s| s.to_le_bytes().into_iter().take(3)));
+    fn write(&mut self, pcm: &[u8]) -> Result<()> {
         let stdin = self.stdin.as_mut().expect("written after finish");
-        if let Err(e) = stdin.write_all(&self.bytes) {
+        if let Err(e) = stdin.write_all(pcm) {
             // ffmpeg closed its input: its own message says why.
             self.stdin = None;
             self.running.wait()?;

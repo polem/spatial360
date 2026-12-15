@@ -37,7 +37,6 @@ pub struct Writer {
     video: Option<Video>,
     channels: usize,
     frames: i64,
-    bytes: Vec<u8>,
 }
 
 impl Writer {
@@ -52,11 +51,6 @@ impl Writer {
         let track = first_track(&video_asset, unsafe { AVMediaTypeVideo }).ok_or_else(|| Error::Unsupported("no video stream".into()))?;
         let (reader, output) = reader(&video_asset, &track, None)?;
         let output_url = url(mux.output)?;
-        // AVAssetWriter refuses to replace a file, which ffmpeg's -y does.
-        match std::fs::remove_file(mux.output) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
         objc(|| unsafe {
             let file_type = AVFileTypeQuickTimeMovie.expect("AVFoundation defines the QuickTime file type");
             let writer = AVAssetWriter::assetWriterWithURL_fileType_error(&output_url, file_type).map_err(|e| ns_error(Some(e)))?;
@@ -76,7 +70,7 @@ impl Writer {
             }
             writer.startSessionAtSourceTime(kCMTimeZero);
             let video = Some(Video { reader, output, input: video_input });
-            Ok(Self { writer, audio, format: pcm, video, channels: mux.channels, frames: 0, bytes: Vec::new() })
+            Ok(Self { writer, audio, format: pcm, video, channels: mux.channels, frames: 0 })
         })
     }
 
@@ -106,8 +100,8 @@ impl Writer {
         Ok(())
     }
 
-    fn sample_buffer(&self, frames: usize) -> Result<CFRetained<CMSampleBuffer>> {
-        let len = self.bytes.len();
+    fn sample_buffer(&self, pcm: &[u8], frames: usize) -> Result<CFRetained<CMSampleBuffer>> {
+        let len = pcm.len();
         let mut block = null_mut();
         os_status(
             unsafe {
@@ -127,7 +121,7 @@ impl Writer {
         )?;
         let block = unsafe { CFRetained::from_raw(NonNull::new(block).expect("created on success")) };
         os_status(
-            unsafe { CMBlockBuffer::replace_data_bytes(NonNull::from(&self.bytes[..]).cast(), &block, 0, len) },
+            unsafe { CMBlockBuffer::replace_data_bytes(NonNull::from(pcm).cast(), &block, 0, len) },
             "CMBlockBufferReplaceDataBytes",
         )?;
         let mut buffer = null_mut();
@@ -186,15 +180,13 @@ fn pcm_format(channels: usize, tag: AudioChannelLayoutTag) -> Result<CFRetained<
 }
 
 impl AudioOut for Writer {
-    fn write(&mut self, samples: &[i32]) -> Result<()> {
+    fn write(&mut self, pcm: &[u8]) -> Result<()> {
         // CMBlockBuffer refuses an empty block.
-        if samples.is_empty() {
+        if pcm.is_empty() {
             return Ok(());
         }
-        self.bytes.clear();
-        self.bytes.extend(samples.iter().flat_map(|s| s.to_le_bytes().into_iter().take(3)));
-        let frames = samples.len() / self.channels;
-        let buffer = self.sample_buffer(frames)?;
+        let frames = pcm.len() / (3 * self.channels);
+        let buffer = self.sample_buffer(pcm, frames)?;
         while !unsafe { self.audio.isReadyForMoreMediaData() } {
             self.step()?;
         }

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use spatial360_domain::{
-    Check, Converter, Error, InitialView, Inspection, Job, Layout, Mux, Progress, Report, Result, SAMPLE_RATE, Sink, Sorted, Source,
-    StereoMode, check_media, inspect_from, plan_injection, sort_probed, summary, to_s24, verify_media,
+    Check, Converter, Error, InitialView, Inspection, Job, Layout, Progress, Report, Result, SAMPLE_RATE, Sink, Sorted, Source,
+    StereoMode, check_media, inspect_from, plan_injection, sort_probed, summary, pack_s24, verify_media,
 };
 
 /// One-line summary of a media file, e.g. `4 ch · 48 kHz · 03:12.480`.
@@ -52,7 +52,7 @@ pub fn preview(source: &dyn Source, spatial: &Path, layout: Option<Layout>, head
 pub fn encode(job: &Job, source: &dyn Source, sink: &dyn Sink, cancel: &AtomicBool, mut on_progress: impl FnMut(Progress)) -> Result<Report> {
     on_progress(Progress::Probe);
     let check = check(job, source)?;
-    let (Some(layout), true) = (check.layout, check.is_valid()) else {
+    let Some(layout) = check.valid_layout() else {
         return Err(Error::Invalid(check.issues));
     };
 
@@ -91,20 +91,22 @@ fn write(
 ) -> Result<()> {
     let head_locked = job.head_locked.as_deref().map(|path| source.audio(path)).transpose()?;
     let mut converter = Converter::for_job(job, layout, source.audio(&job.spatial)?, head_locked)?;
-    let channels = converter.channels();
-    let video = job.video.as_deref().filter(|_| job.target.has_video());
-    let video_codec = check.video_codec.as_deref();
-    let mut out = sink.open(&Mux { output, video, channels, container: job.target.container(), video_codec })?;
+    // A sink writes a new file: a partial left by an earlier run would stop AVAssetWriter.
+    match std::fs::remove_file(output) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
+    let mut out = sink.open(&job.mux(output, check.video_codec.as_deref()))?;
     let total = check.duration.map(|d| d * f64::from(SAMPLE_RATE)).filter(|t| *t > 0.0);
-    let (mut frames, mut samples, mut written) = (Vec::new(), Vec::new(), 0usize);
+    let (mut frames, mut pcm, mut written) = (Vec::new(), Vec::new(), 0usize);
     while converter.next(&mut frames)? {
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
-        samples.clear();
-        samples.extend(frames.iter().map(|&s| to_s24(s)));
-        out.write(&samples)?;
-        written += frames.len() / channels;
+        pcm.clear();
+        pack_s24(&frames, &mut pcm);
+        out.write(&pcm)?;
+        written += frames.len() / job.channels();
         frames.clear();
         if let Some(total) = total {
             on_progress(Progress::Mux((written as f64 / total).min(1.0)));
@@ -113,7 +115,7 @@ fn write(
     out.finish()
 }
 
-pub fn inject(path: &Path, stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<()> {
+fn inject(path: &Path, stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<()> {
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     let rewrite = plan_injection(&mut file, stereo, view, head_locked)?;
     if let Some(at) = rewrite.free_at {
