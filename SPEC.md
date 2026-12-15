@@ -146,7 +146,7 @@ Hexagonal: a pure domain, two ports, and adapters picked per job.
 ```
 crates/
   domain/            layouts, audio DSP, validation, job planning, metadata boxes;
-                     no IO, no process, builds for wasm
+                     no files, processes or threads (clippy's disallowed lists)
   adapters/ffmpeg/   Source and Sink over the ffmpeg and ffprobe processes
   adapters/avf/      Source and Sink over AVFoundation (macOS), scope set by the spike
   cli/ app/ web/     wire the adapters to the domain

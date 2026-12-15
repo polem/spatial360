@@ -67,10 +67,16 @@ impl Check {
     }
 }
 
-/// `check` for inputs already probed.
-pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, video: Option<&Media>) -> Check {
+impl Job {
+    pub fn inputs(&self) -> impl Iterator<Item = &PathBuf> {
+        [Some(&self.spatial), self.head_locked.as_ref(), self.video.as_ref()].into_iter().flatten()
+    }
+}
+
+/// Validates a job from its probed inputs; `overwrites_input` says the output is one of `Job::inputs`.
+pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, video: Option<&Media>, overwrites_input: bool) -> Check {
     let layout = job.layout.or_else(|| spatial.audio()?.channels.and_then(Layout::detect));
-    let issues = validate(job, layout, spatial, head_locked, video);
+    let issues = validate(job, layout, spatial, head_locked, video, overwrites_input);
     let resampled = [Some(spatial), head_locked.filter(|_| job.target.has_video())]
         .into_iter()
         .flatten()

@@ -1,0 +1,12 @@
+# The domain is pure: processes, threads and the filesystem belong to the adapters.
+disallowed-types = ["std::process::Command", "std::fs::File", "std::fs::OpenOptions"]
+disallowed-methods = [
+    "std::path::Path::canonicalize",
+    "std::path::Path::exists",
+    "std::path::Path::is_file",
+    "std::fs::metadata",
+    "std::fs::read",
+    "std::fs::write",
+    "std::thread::spawn",
+    "std::thread::scope",
+]

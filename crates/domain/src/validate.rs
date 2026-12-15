@@ -1,5 +1,4 @@
 use std::fmt;
-use std::path::Path;
 
 use crate::encode::Job;
 use crate::layout::Layout;
@@ -46,19 +45,21 @@ fn warning(field: Field, message: impl Into<String>) -> Issue {
     Issue { severity: Severity::Warning, field, message: message.into() }
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
-}
-
-pub fn validate(job: &Job, layout: Option<Layout>, spatial: &Media, head_locked: Option<&Media>, video: Option<&Media>) -> Vec<Issue> {
+pub fn validate(
+    job: &Job,
+    layout: Option<Layout>,
+    spatial: &Media,
+    head_locked: Option<&Media>,
+    video: Option<&Media>,
+    overwrites_input: bool,
+) -> Vec<Issue> {
     let mut issues = Vec::new();
 
     let extension = job.target.extension();
     if !job.output.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension)) {
         issues.push(error(Field::Output, format!("output must be a .{extension} file")));
     }
-    let inputs = [Some(&job.spatial), job.head_locked.as_ref(), job.video.as_ref()];
-    if inputs.into_iter().flatten().any(|input| same_file(input, &job.output)) {
+    if overwrites_input {
         issues.push(error(Field::Output, "output would overwrite an input"));
     }
 

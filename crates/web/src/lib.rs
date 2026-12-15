@@ -118,7 +118,7 @@ pub fn sort(files: &str) -> JsResult<String> {
 pub fn check(job_spec: &str, spatial: &str, head_locked: Option<String>, video: Option<String>) -> JsResult<String> {
     let job = job(job_spec)?;
     let (head_locked, video) = (head_locked.as_deref().map(media).transpose()?, video.as_deref().map(media).transpose()?);
-    let check = check_media(&job, &media(spatial)?, head_locked.as_ref(), video.as_ref());
+    let check = check_media(&job, &media(spatial)?, head_locked.as_ref(), video.as_ref(), job.inputs().any(|input| *input == job.output));
     let resampled = if check.resampled { ", resampled to 48 kHz" } else { "" };
     Ok(json!({
         "layout": check.layout.map(layout_json),

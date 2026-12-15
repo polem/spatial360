@@ -92,7 +92,9 @@ pub fn check(job: &Job) -> Result<Check> {
         (spatial, head_locked, video.map(|h| h.join().expect("probe thread panicked")))
     });
     let (spatial, head_locked, video) = (spatial?, head_locked.transpose()?, video.transpose()?);
-    Ok(check_media(job, &spatial, head_locked.as_ref(), video.as_ref()))
+    let output = job.output.canonicalize().ok();
+    let overwrites_input = output.is_some_and(|output| job.inputs().any(|input| input.canonicalize().is_ok_and(|i| i == output)));
+    Ok(check_media(job, &spatial, head_locked.as_ref(), video.as_ref(), overwrites_input))
 }
 
 /// Setting `cancel` stops ffmpeg and returns `Error::Cancelled`.

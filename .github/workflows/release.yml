@@ -64,7 +64,9 @@ jobs:
           rm -f *.zip
 
       - name: Test
-        run: PATH="$PWD/ffmpeg:$PATH" cargo test -p spatial360-domain -p spatial360-ffmpeg
+        run: |
+          cargo clippy -p spatial360-domain -- -D clippy::disallowed_methods -D clippy::disallowed_types
+          PATH="$PWD/ffmpeg:$PATH" cargo test -p spatial360-domain -p spatial360-ffmpeg
 
       - name: Package
         run: |
