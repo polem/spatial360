@@ -80,7 +80,7 @@ pub trait Sink: Sync {
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>>;
 }
 
-/// `A` for what it supports, `B` for the rest.
+/// `A` for what it supports, `B` for the rest. A source `A` claims but cannot open falls back to `B`.
 pub struct Prefer<A, B>(pub A, pub B);
 
 impl<A: Source, B: Source> Source for Prefer<A, B> {
@@ -89,11 +89,17 @@ impl<A: Source, B: Source> Source for Prefer<A, B> {
     }
 
     fn probe(&self, path: &Path) -> Result<Media> {
-        if self.0.supports(path) { self.0.probe(path) } else { self.1.probe(path) }
+        match self.0.supports(path) {
+            true => self.0.probe(path).or_else(|_| self.1.probe(path)),
+            false => self.1.probe(path),
+        }
     }
 
     fn audio(&self, path: &Path) -> Result<Box<dyn AudioIn>> {
-        if self.0.supports(path) { self.0.audio(path) } else { self.1.audio(path) }
+        match self.0.supports(path) {
+            true => self.0.audio(path).or_else(|_| self.1.audio(path)),
+            false => self.1.audio(path),
+        }
     }
 }
 

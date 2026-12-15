@@ -204,6 +204,22 @@ fn output_that_points_at_an_input_is_rejected() {
 }
 
 #[test]
+fn output_whose_partial_file_is_an_input_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
+    let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "64x32"));
+    let take = dir.path().join("take.partial.mov");
+    std::fs::rename(job.video.as_ref().unwrap(), &take).unwrap();
+    job.video = Some(take.clone());
+    job.output = dir.path().join("take.mov");
+
+    let Err(Error::Invalid(issues)) = encode(&job) else { panic!("expected an invalid job") };
+
+    assert_eq!(issues[0].message, "output would overwrite an input");
+    assert!(take.exists());
+}
+
+#[test]
 fn encoding_the_same_job_twice_gives_identical_files() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);

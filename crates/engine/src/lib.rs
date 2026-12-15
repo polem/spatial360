@@ -30,8 +30,8 @@ pub fn check(job: &Job, source: &dyn Source) -> Result<Check> {
         (spatial, head_locked, video.map(|h| h.join().expect("probe thread panicked")))
     });
     let (spatial, head_locked, video) = (spatial?, head_locked.transpose()?, video.transpose()?);
-    let output = job.output.canonicalize().ok();
-    let overwrites_input = output.is_some_and(|output| job.inputs().any(|input| input.canonicalize().is_ok_and(|i| i == output)));
+    let written: Vec<PathBuf> = [job.output.clone(), job.partial_output()].iter().filter_map(|p| p.canonicalize().ok()).collect();
+    let overwrites_input = job.inputs().any(|input| input.canonicalize().is_ok_and(|i| written.contains(&i)));
     Ok(check_media(job, &spatial, head_locked.as_ref(), video.as_ref(), overwrites_input))
 }
 
@@ -56,7 +56,7 @@ pub fn encode(job: &Job, source: &dyn Source, sink: &dyn Sink, cancel: &AtomicBo
         return Err(Error::Invalid(check.issues));
     };
 
-    let partial = job.output.with_extension(format!("partial.{}", job.target.extension()));
+    let partial = job.partial_output();
     let result = write(job, layout, &check, source, sink, &partial, cancel, &mut on_progress).and_then(|()| {
         if job.target.has_video() {
             on_progress(Progress::Inject);

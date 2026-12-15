@@ -57,6 +57,8 @@ let ffmpeg: FFmpeg
 /** Settles once the worker is up and every input is mounted. */
 let loaded: Promise<unknown>
 let next = 0
+/** Moves on with each cancel, so a running encode sees it was cancelled. */
+let generation = 0
 
 function start() {
   ffmpeg = new FFmpeg()
@@ -127,6 +129,7 @@ export const outputName = (job: Omit<JobSpec, 'output'>, typed: string | null) =
 
 /** Stops an encode: the worker is replaced and the inputs mounted again. */
 export async function cancel() {
+  generation++
   ffmpeg.terminate()
   start()
   await loaded
@@ -152,11 +155,24 @@ export async function encode(
   await loaded
   const output = `/${job.output}`
   const spec = JSON.stringify({ ...job, output })
+  const run = generation
   const headLocked = job.headLocked ? await decode(job.headLocked) : undefined
-  const pcm = core.render(spec, layout, await decode(job.spatial), probes.spatial, headLocked, probes.headLocked)
+  const renderer = new core.Renderer(spec, layout, await decode(job.spatial), probes.spatial, headLocked, probes.headLocked)
+  const chunks: Uint8Array[] = []
+  try {
+    for (let chunk = renderer.next(); chunk; chunk = renderer.next()) {
+      chunks.push(chunk)
+      onProgress(renderer.progress() / 2)
+      await new Promise((resolve) => setTimeout(resolve))
+      if (run !== generation) throw new Error('cancelled')
+    }
+  } finally {
+    renderer.free()
+  }
   const audio = `/audio-${next++}.s24`
-  await ffmpeg.writeFile(audio, pcm)
-  const progress = ({ progress }: { progress: number }) => onProgress(Math.min(Math.max(progress, 0), 1))
+  await ffmpeg.writeFile(audio, new Uint8Array(await new Blob(chunks as Uint8Array<ArrayBuffer>[]).arrayBuffer()))
+  chunks.length = 0
+  const progress = ({ progress }: { progress: number }) => onProgress(0.5 + Math.min(Math.max(progress, 0), 1) / 2)
   ffmpeg.on('progress', progress)
   try {
     const code = await ffmpeg.exec(core.muxArgs(spec, audio))

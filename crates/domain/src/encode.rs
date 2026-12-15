@@ -80,6 +80,11 @@ impl Job {
         [Some(&self.spatial), self.head_locked.as_ref(), self.video.as_ref()].into_iter().flatten()
     }
 
+    /// Where the output is written before it is checked and renamed.
+    pub fn partial_output(&self) -> PathBuf {
+        self.output.with_extension(format!("partial.{}", self.target.extension()))
+    }
+
     /// Written channels: first-order ambiX, then the head-locked pair.
     pub fn channels(&self) -> usize {
         if self.head_locked.is_some() { 6 } else { 4 }

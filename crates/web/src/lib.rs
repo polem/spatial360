@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use spatial360_domain::{
     AudioIn, Converter, InMemory, InitialView, Job, LAYOUTS, Layout, Media, STEREO_MODES, TARGETS, Target, check_media, inspect_from,
-    plan_injection, sort_probed, pack_s24, verify_media,
+    SAMPLE_RATE, plan_injection, sort_probed, pack_s24, verify_media,
 };
 use spatial360_ffmpeg::{FFPROBE_ARGS, decode_args, media_from_json, mux_args};
 use wasm_bindgen::prelude::*;
@@ -160,21 +160,56 @@ fn decoded(samples: Vec<f32>, probe: &str) -> JsResult<Box<dyn AudioIn>> {
     Ok(Box::new(InMemory::new(channels as usize, rate, samples)))
 }
 
-/// The job's audio as raw 24-bit little-endian PCM, from the decoded spatial and head-locked audio.
+/// The job's audio as raw 24-bit little-endian PCM, about a second per `next`, so the page can show
+/// progress and cancel between calls.
 #[wasm_bindgen]
-pub fn render(job_spec: &str, layout: &str, spatial: Vec<f32>, spatial_probe: &str, head_locked: Option<Vec<f32>>, head_locked_probe: Option<String>) -> JsResult<Vec<u8>> {
-    let (job, layout) = (job(job_spec)?, layout.parse::<Layout>().map_err(js_error)?);
-    let head_locked = match (head_locked, head_locked_probe) {
-        (Some(samples), Some(probe)) => Some(decoded(samples, &probe)?),
-        _ => None,
-    };
-    let mut converter = Converter::for_job(&job, layout, decoded(spatial, spatial_probe)?, head_locked)?;
-    let (mut frames, mut pcm) = (Vec::new(), Vec::new());
-    while converter.next(&mut frames)? {
-        pack_s24(&frames, &mut pcm);
-        frames.clear();
+pub struct Renderer {
+    converter: Converter,
+    frames: Vec<f32>,
+    channels: usize,
+    done: f64,
+    total: f64,
+}
+
+#[wasm_bindgen]
+impl Renderer {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        job_spec: &str,
+        layout: &str,
+        spatial: Vec<f32>,
+        spatial_probe: &str,
+        head_locked: Option<Vec<f32>>,
+        head_locked_probe: Option<String>,
+    ) -> JsResult<Renderer> {
+        let (job, layout) = (job(job_spec)?, layout.parse::<Layout>().map_err(js_error)?);
+        let samples_per_second = media(spatial_probe)?.audio.and_then(|a| Some(f64::from(a.sample_rate? * a.channels?))).unwrap_or(1.0);
+        let total = spatial.len() as f64 / samples_per_second * f64::from(SAMPLE_RATE);
+        let head_locked = match (head_locked, head_locked_probe) {
+            (Some(samples), Some(probe)) => Some(decoded(samples, &probe)?),
+            _ => None,
+        };
+        let converter = Converter::for_job(&job, layout, decoded(spatial, spatial_probe)?, head_locked)?;
+        Ok(Renderer { converter, frames: Vec::new(), channels: job.channels(), done: 0.0, total })
     }
-    Ok(pcm)
+
+    /// The next PCM, or `undefined` once everything is converted.
+    pub fn next(&mut self) -> JsResult<Option<Vec<u8>>> {
+        let mut pcm = Vec::new();
+        while self.frames.len() < SAMPLE_RATE as usize * self.channels && self.converter.next(&mut self.frames)? {}
+        if self.frames.is_empty() {
+            return Ok(None);
+        }
+        pack_s24(&self.frames, &mut pcm);
+        self.done += (self.frames.len() / self.channels) as f64;
+        self.frames.clear();
+        Ok(Some(pcm))
+    }
+
+    /// The share of the audio converted so far, 0 to 1.
+    pub fn progress(&self) -> f64 {
+        (self.done / self.total).min(1.0)
+    }
 }
 
 /// ffmpeg arguments that write the job's output from the raw PCM at `audio`.
