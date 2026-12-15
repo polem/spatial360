@@ -5,6 +5,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
-spatial360-core = { path = "../core" }
+spatial360-domain = { path = "../domain" }
+spatial360-ffmpeg = { path = "../adapters/ffmpeg" }
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"

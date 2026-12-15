@@ -6643,7 +6643,8 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
- "spatial360-core",
+ "spatial360-domain",
+ "spatial360-ffmpeg",
 ]
 
 [[package]]
@@ -6661,19 +6662,27 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "smol",
- "spatial360-core",
+ "spatial360-domain",
+ "spatial360-ffmpeg",
  "ureq",
  "winresource",
 ]
 
 [[package]]
-name = "spatial360-core"
+name = "spatial360-domain"
 version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "spatial360-ffmpeg"
+version = "0.6.0"
+dependencies = [
+ "spatial360-domain",
+ "tempfile",
 ]
 
 [[package]]
@@ -6683,7 +6692,8 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
- "spatial360-core",
+ "spatial360-domain",
+ "spatial360-ffmpeg",
  "wasm-bindgen",
 ]
 

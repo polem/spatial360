@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use js_sys::Uint8Array;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use spatial360_core::{
-    FFPROBE_ARGS, InitialView, Job, LAYOUTS, Layout, Media, STEREO_MODES, TARGETS, Target, check_media, inspect_from, plan_injection,
-    sort_probed, verify_media,
+use spatial360_domain::{
+    InitialView, Job, LAYOUTS, Layout, Media, STEREO_MODES, TARGETS, Target, check_media, inspect_from, plan_injection, sort_probed,
+    verify_media,
 };
+use spatial360_ffmpeg::FFPROBE_ARGS;
 use wasm_bindgen::prelude::*;
 
 type JsResult<T> = Result<T, JsError>;
@@ -82,7 +83,7 @@ pub fn is_media(probe: &str) -> bool {
 
 #[wasm_bindgen]
 pub fn summary(probe: &str) -> JsResult<String> {
-    Ok(spatial360_core::summary(&media(probe)?))
+    Ok(spatial360_domain::summary(&media(probe)?))
 }
 
 #[wasm_bindgen(js_name = viewSummary)]
@@ -92,7 +93,7 @@ pub fn view_summary(yaw: f64, pitch: f64, roll: f64) -> String {
 
 #[wasm_bindgen(js_name = formatSize)]
 pub fn format_size(bytes: f64) -> String {
-    spatial360_core::format_size(bytes as u64)
+    spatial360_domain::format_size(bytes as u64)
 }
 
 /// `files` is `[{ name, probe }]`, with `probe` null for a file ffprobe could not read.
@@ -147,7 +148,7 @@ pub fn output_name(job_spec: &str, typed: Option<String>) -> JsResult<Option<Str
 pub fn ffmpeg_args(job_spec: &str, layout: &str) -> JsResult<Vec<String>> {
     let layout = layout.parse::<Layout>().map_err(js_error)?;
     let job = job(job_spec)?;
-    Ok(job.ffmpeg_args(layout, &job.output).into_iter().map(|a| a.to_string_lossy().into_owned()).collect())
+    Ok(spatial360_ffmpeg::ffmpeg_args(&job, layout, &job.output).into_iter().map(|a| a.to_string_lossy().into_owned()).collect())
 }
 
 /// Cut the file to `keep` bytes, write `free` over the 4 bytes at `freeAt`, then append `moov`.

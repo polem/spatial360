@@ -1,8 +1,6 @@
 //! Minimal ISO-BMFF / QuickTime box tree: enough to add spherical metadata to `moov`.
 
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::io::{Read, Seek, SeekFrom};
 
 use crate::spherical::{self, InitialView, StereoMode};
 use crate::{Error, Result};
@@ -198,19 +196,6 @@ pub struct Rewrite {
     pub moov: Vec<u8>,
 }
 
-pub fn inject(path: &Path, stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<()> {
-    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-    let rewrite = plan_injection(&mut file, stereo, view, head_locked)?;
-    if let Some(at) = rewrite.free_at {
-        file.seek(SeekFrom::Start(at))?;
-        file.write_all(b"free")?;
-    }
-    file.set_len(rewrite.keep)?;
-    file.seek(SeekFrom::Start(rewrite.keep))?;
-    file.write_all(&rewrite.moov)?;
-    Ok(())
-}
-
 pub fn plan_injection(file: &mut (impl Read + Seek), stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<Rewrite> {
     let (moov, mut tracks) = read_moov(file)?;
 
@@ -253,10 +238,6 @@ pub struct Inspection {
     pub v1_uuid: bool,
     pub ambisonic_channels: Option<u32>,
     pub head_locked: bool,
-}
-
-pub fn inspect(path: &Path) -> Result<Inspection> {
-    inspect_from(&mut File::open(path)?)
 }
 
 pub fn inspect_from(file: &mut (impl Read + Seek)) -> Result<Inspection> {

@@ -72,7 +72,7 @@ impl Target {
     }
 
     /// ffmpeg `pan` filter turning first-order ambiX into this target's channel layout.
-    pub(crate) fn output_pan(self) -> Option<&'static str> {
+    pub fn output_pan(self) -> Option<&'static str> {
         match self {
             Target::YouTube => None,
             Target::BFormat(layout) => layout.foa_to_self_pan(),

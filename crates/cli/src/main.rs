@@ -3,7 +3,8 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use spatial360_core::{InitialView, Job, Layout, StereoMode, Target, encode, inspect, set_tool_dir};
+use spatial360_domain::{InitialView, Job, Layout, StereoMode, Target};
+use spatial360_ffmpeg::{encode, inspect, set_tool_dir};
 
 #[derive(Parser)]
 #[command(version, about = "Package spatial audio for 360° video")]

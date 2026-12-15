@@ -9,7 +9,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
-use spatial360_core::{Binaural, Layout, PREVIEW_CHANNELS, preview};
+use spatial360_domain::{Binaural, Layout, PREVIEW_CHANNELS};
+use spatial360_ffmpeg::preview;
 
 /// Frames per block handed to the device; four blocks queued keep direction changes under 100 ms.
 const BLOCK: usize = 1024;

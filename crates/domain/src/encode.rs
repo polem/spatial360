@@ -1,0 +1,112 @@
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::isobmff::Inspection;
+use crate::layout::Layout;
+use crate::probe::Media;
+use crate::spherical::{InitialView, StereoMode};
+use crate::target::Target;
+use crate::validate::{Issue, Severity, validate};
+use crate::{Error, Result};
+
+pub const SAMPLE_RATE: u32 = 48_000;
+
+/// Spatial audio converted to first-order ambisonics at 48 kHz, 24-bit PCM.
+/// Video targets copy the video and add head-locked stereo on channels 5–6.
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub target: Target,
+    pub spatial: PathBuf,
+    /// Detected from the channel count when `None`.
+    pub layout: Option<Layout>,
+    pub head_locked: Option<PathBuf>,
+    pub video: Option<PathBuf>,
+    pub stereo: StereoMode,
+    pub initial_view: InitialView,
+    pub output: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Progress {
+    Probe,
+    Mux(f64),
+    Inject,
+    Verify,
+}
+
+impl fmt::Display for Progress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Progress::Probe => f.pad("probe"),
+            Progress::Mux(fraction) => f.pad(&format!("mux {:.0} %", fraction * 100.0)),
+            Progress::Inject => f.pad("inject"),
+            Progress::Verify => f.pad("verify"),
+        }
+    }
+}
+
+pub struct Report {
+    pub layout: Layout,
+    pub warnings: Vec<Issue>,
+    /// Spherical metadata read back from a video target.
+    pub inspection: Option<Inspection>,
+}
+
+pub struct Check {
+    pub layout: Option<Layout>,
+    /// An input is not at 48 kHz and will be resampled.
+    pub resampled: bool,
+    pub issues: Vec<Issue>,
+    /// Of the video for video targets, else of the spatial audio.
+    pub duration: Option<f64>,
+}
+
+impl Check {
+    pub fn is_valid(&self) -> bool {
+        self.layout.is_some() && self.issues.iter().all(|i| i.severity != Severity::Error)
+    }
+}
+
+/// `check` for inputs already probed.
+pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, video: Option<&Media>) -> Check {
+    let layout = job.layout.or_else(|| spatial.audio()?.channels.and_then(Layout::detect));
+    let issues = validate(job, layout, spatial, head_locked, video);
+    let resampled = [Some(spatial), head_locked.filter(|_| job.target.has_video())]
+        .into_iter()
+        .flatten()
+        .any(|m| m.audio().is_some_and(|a| a.sample_rate() != Some(SAMPLE_RATE)));
+    let duration = match video {
+        Some(v) => v.video().and_then(|s| s.duration()),
+        None => spatial.audio().and_then(|s| s.duration()),
+    };
+    Check { layout, resampled, issues, duration }
+}
+
+/// Checks a written file from its probe, then for a video target the metadata `inspect` reads back.
+pub fn verify_media(job: &Job, media: &Media, inspect: impl FnOnce() -> Result<Inspection>) -> Result<Option<Inspection>> {
+    let head_locked = job.head_locked.is_some();
+    let channels = if head_locked { 6 } else { 4 };
+    let audio = media.audio();
+    let (found_channels, found_rate) = (audio.and_then(|a| a.channels), audio.and_then(|a| a.sample_rate()));
+    if (found_channels, found_rate) != (Some(channels), Some(SAMPLE_RATE)) {
+        return Err(Error::Verify(format!("{found_channels:?} audio channels at {found_rate:?} Hz")));
+    }
+    if !job.target.has_video() {
+        return Ok(None);
+    }
+    let found = inspect()?;
+    let want = job.initial_view;
+    let written_as_asked =
+        |v: &InitialView| [(v.yaw, want.yaw), (v.pitch, want.pitch), (v.roll, want.roll)].iter().all(|(a, b)| (a - b).abs() < 1e-3);
+    let expected = Inspection {
+        stereo: Some(job.stereo),
+        initial_view: found.initial_view.filter(written_as_asked),
+        v1_uuid: true,
+        ambisonic_channels: Some(channels),
+        head_locked,
+    };
+    if found != expected || found.initial_view.is_none() {
+        return Err(Error::Verify(format!("{found:?}")));
+    }
+    Ok(Some(found))
+}

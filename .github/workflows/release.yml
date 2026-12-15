@@ -64,7 +64,7 @@ jobs:
           rm -f *.zip
 
       - name: Test
-        run: PATH="$PWD/ffmpeg:$PATH" cargo test -p spatial360-core
+        run: PATH="$PWD/ffmpeg:$PATH" cargo test -p spatial360-domain -p spatial360-ffmpeg
 
       - name: Package
         run: |

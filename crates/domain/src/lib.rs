@@ -6,18 +6,16 @@ mod probe;
 mod sort;
 mod spherical;
 mod target;
-mod tools;
 mod validate;
 
 pub use binaural::{Binaural, PREVIEW_CHANNELS};
-pub use encode::{Check, Job, Progress, Report, check, check_media, encode, preview, verify_media};
-pub use probe::{FFPROBE_ARGS, Media, describe, summary};
-pub use isobmff::{Inspection, Rewrite, inspect, inspect_from, plan_injection};
+pub use encode::{Check, Job, Progress, Report, SAMPLE_RATE, check_media, verify_media};
+pub use isobmff::{Inspection, Rewrite, inspect_from, plan_injection};
 pub use layout::{LAYOUTS, Layout};
-pub use sort::{Role, Sorted, sort_inputs, sort_probed};
+pub use probe::{Media, summary};
+pub use sort::{Role, Sorted, sort_probed};
 pub use spherical::{InitialView, STEREO_MODES, StereoMode};
 pub use target::{TARGETS, Target};
-pub use tools::{set_tool_dir, tool_dir, tools_bundled};
 pub use validate::{Field, Issue, Severity};
 
 #[derive(Debug, thiserror::Error)]
@@ -60,15 +58,4 @@ fn parse_id<T: Copy>(all: &[T], id: fn(T) -> &'static str, what: &str, s: &str) 
         let ids: Vec<_> = all.iter().map(|v| id(*v)).collect();
         format!("unknown {what} {s:?} ({})", ids.join(", "))
     })
-}
-
-fn spawn_error(tool: &'static str, source: std::io::Error) -> Error {
-    match source.kind() {
-        std::io::ErrorKind::NotFound => Error::ToolNotFound(tool),
-        _ => Error::Spawn { tool, source },
-    }
-}
-
-fn tool_error(tool: &'static str, stderr: &[u8]) -> Error {
-    Error::Tool { tool, stderr: String::from_utf8_lossy(stderr).trim().to_owned() }
 }

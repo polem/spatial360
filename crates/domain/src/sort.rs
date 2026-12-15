@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::Layout;
-use crate::probe::{Media, probe};
+use crate::probe::Media;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -29,11 +29,7 @@ pub struct Sorted {
 
 /// Places dropped files by content: a video stream makes a video, 2 channels head-locked stereo,
 /// 4, 9 or 16 channels spatial audio. The last file for a role wins.
-pub fn sort_inputs(paths: &[PathBuf]) -> Sorted {
-    sort_probed(paths.iter().map(|path| (path.clone(), probe(path).ok())))
-}
-
-/// `sort_inputs` for files already probed; `None` stands for a file ffprobe could not read.
+/// `None` stands for a file that could not be read.
 pub fn sort_probed(files: impl IntoIterator<Item = (PathBuf, Option<Media>)>) -> Sorted {
     let mut sorted = Sorted::default();
     for (path, media) in files {

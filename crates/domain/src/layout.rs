@@ -28,7 +28,7 @@ impl Layout {
     }
 
     /// ffmpeg `pan` filter producing first-order ambiX (ACN/SN3D).
-    pub(crate) fn foa_pan(self) -> &'static str {
+    pub fn foa_pan(self) -> &'static str {
         match self {
             Layout::AmbiX1 | Layout::AmbiX2 | Layout::AmbiX3 => "pan=4c|c0=c0|c1=c1|c2=c2|c3=c3",
             // FuMa starts W X Y Z with W at -3 dB at every order; ACN order is W Y Z X.
@@ -37,7 +37,7 @@ impl Layout {
     }
 
     /// Inverse of `foa_pan`: first-order ambiX to this layout's first four channels.
-    pub(crate) fn foa_to_self_pan(self) -> Option<&'static str> {
+    pub fn foa_to_self_pan(self) -> Option<&'static str> {
         match self {
             Layout::AmbiX1 | Layout::AmbiX2 | Layout::AmbiX3 => None,
             Layout::FuMa1 | Layout::FuMa2 => Some("pan=4c|c0=0.707107*c0|c1=c3|c2=c1|c3=c2"),

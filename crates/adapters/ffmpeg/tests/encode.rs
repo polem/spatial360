@@ -4,7 +4,8 @@ use std::sync::atomic::AtomicBool;
 
 use std::io::Read;
 
-use spatial360_core::{Error, InitialView, Job, Layout, PREVIEW_CHANNELS, Role, StereoMode, Target, encode, inspect, preview, sort_inputs};
+use spatial360_domain::{Error, InitialView, Job, Layout, PREVIEW_CHANNELS, Role, StereoMode, Target};
+use spatial360_ffmpeg::{encode, inspect, preview, sort_inputs};
 
 fn ffmpeg(cmd: &mut Command) {
     let status = cmd.args(["-hide_banner", "-loglevel", "error", "-y"]).status().unwrap();

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/app", "crates/web"]
+members = ["crates/domain", "crates/adapters/ffmpeg", "crates/cli", "crates/app", "crates/web"]
 
 [workspace.package]
 edition = "2024"

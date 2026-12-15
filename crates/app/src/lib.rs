@@ -10,10 +10,11 @@ use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, Disableable, IndexPath, Root, Sizable, Theme, ThemeMode, h_flex, v_flex};
-use spatial360_core::{
-    Check, Error, Field, InitialView, Job, LAYOUTS, Layout, Progress, Role, STEREO_MODES, Severity, StereoMode, TARGETS, Target, check,
-    describe, encode, format_size, set_tool_dir, sort_inputs, tool_dir,
+use spatial360_domain::{
+    Check, Error, Field, InitialView, Job, LAYOUTS, Layout, Progress, Role, STEREO_MODES, Severity, StereoMode, TARGETS, Target,
+    format_size,
 };
+use spatial360_ffmpeg::{check, describe, encode, set_tool_dir, sort_inputs, tool_dir};
 
 actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, CheckForUpdates, Quit]);
 

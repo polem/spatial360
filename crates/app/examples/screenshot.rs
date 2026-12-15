@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{App, AppContext as _};
 use gpui_component::ThemeMode;
 use spatial360_app::{Encode, Look, SlotKind};
-use spatial360_core::Target;
+use spatial360_domain::Target;
 
 fn main() {
     let usage = "usage: screenshot <out.png> <mac|windows|gnome> <light|dark> <output-format> <spatial.wav> <video> [head-locked.wav]";

@@ -99,7 +99,7 @@ You need Rust (the version is pinned in `rust-toolchain.toml`), and `ffmpeg` and
 ```bash
 cargo run -p spatial360-app          # desktop app
 cargo run -p spatial360 -- --help    # CLI
-cargo test -p spatial360-core        # integration tests, use ffmpeg
+cargo test -p spatial360-domain -p spatial360-ffmpeg  # the ffmpeg tests need ffmpeg
 ```
 
 - **Linux build dependencies:** see the apt list in
@@ -130,6 +130,6 @@ The design notes and roadmap are in [SPEC.md](SPEC.md).
 MIT. The bundled ffmpeg builds, and ffmpeg.wasm in the web app, are distributed
 under the GPL; their source is at <https://ffmpeg.org> and
 <https://github.com/ffmpegwasm/ffmpeg.wasm>. The headphone filters in
-`crates/core/hrir` come from [Omnitone](https://github.com/GoogleChrome/omnitone)
+`crates/domain/hrir` come from [Omnitone](https://github.com/GoogleChrome/omnitone)
 and are derived from the SADIE binaural measurements, Copyright (c) 2017
-University of York, under the Apache License 2.0 (`crates/core/hrir/LICENSE`).
+University of York, under the Apache License 2.0 (`crates/domain/hrir/LICENSE`).
