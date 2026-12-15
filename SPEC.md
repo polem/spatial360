@@ -207,7 +207,7 @@ Next, in order, one release each:
 
 1. **Yaw sign:** `scripts/yaw-test.sh` builds a labelled equirectangular clip
    with a click at ambiX +90°, encoded at yaw 0 and 90, for an unlisted
-   YouTube upload. A test pins the convention once the result is in.
+   YouTube upload. Not run yet: the sign stays unverified on a real player.
 2. **macOS spike:** AVAssetWriter passthrough with HOA-tagged PCM (byte-exact
    channels, `moov` placement against `plan_injection`), 4-channel AAC, frames
    from ProRes, 8K HEVC and DNxHR, 16-channel and RF64 WAV. Decides the scope
