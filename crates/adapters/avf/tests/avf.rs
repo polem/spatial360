@@ -133,6 +133,30 @@ fn probes_every_supported_extension_as_ffprobe_does() {
     assert_eq!(files.clone().map(|f| rounded(AvFoundation.probe(&f).unwrap())), files.map(|f| rounded(Ffmpeg.probe(&f).unwrap())));
 }
 
+fn drain(source: &dyn Source, path: &Path) -> Vec<f32> {
+    let (mut audio, mut samples) = (source.audio(path).unwrap(), Vec::new());
+    while audio.read(&mut samples).unwrap() {}
+    samples
+}
+
+#[test]
+fn decodes_pcm_from_aiff_caf_and_mov_as_ffmpeg_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let wav = tones(d, "a.wav", &[100, 200, 300, 400]);
+    let i = ["-i", wav.to_str().unwrap()];
+    ffmpeg(&[&i[..], &["-c:a", "pcm_s24be"]].concat(), &d.join("a.aiff"));
+    ffmpeg(&[&i[..], &["-c:a", "pcm_f32le"]].concat(), &d.join("a.caf"));
+    let h264 = h264(d);
+    ffmpeg(&["-i", h264.to_str().unwrap(), "-i", wav.to_str().unwrap(), "-c:v", "copy", "-c:a", "pcm_s24le"], &d.join("a.mov"));
+    let files = ["a.aiff", "a.caf", "a.mov"].map(|f| d.join(f));
+
+    let native = files.clone().map(|f| drain(&AvFoundation, &f));
+
+    assert_eq!(native[0].len(), 2 * 48_000 * 4);
+    assert!(native == files.map(|f| drain(&Ffmpeg, &f)));
+}
+
 #[test]
 fn fuma_input_is_reordered_to_acn_with_w_raised_3_db() {
     let dir = tempfile::tempdir().unwrap();
