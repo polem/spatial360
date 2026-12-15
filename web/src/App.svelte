@@ -122,14 +122,13 @@
   }
 
   async function encode() {
-    if (!spec || !check?.valid || !check.layout || !slots.Spatial?.probe || locked || adding) return
+    if (!spec || !check?.valid || !check.layout || locked || adding) return
     resetResult()
     notice = null
     const name = spec.output
     phase = { kind: 'encoding', fraction: 0 }
     try {
-      const probes = { spatial: slots.Spatial.probe, headLocked: probeOf(spec.headLocked) }
-      const blob = await engine.encode($state.snapshot(spec), check.layout.id, probes, (fraction) => {
+      const blob = await engine.encode($state.snapshot(spec), check.layout.id, (fraction) => {
         if (phase.kind === 'encoding') phase = { kind: 'encoding', fraction }
       })
       if (phase.kind === 'encoding') phase = { kind: 'done', url: URL.createObjectURL(blob), name, size: blob.size }

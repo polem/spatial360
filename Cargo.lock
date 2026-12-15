@@ -6766,6 +6766,7 @@ dependencies = [
  "spatial360-domain",
  "spatial360-engine",
  "spatial360-ffmpeg",
+ "spatial360-wav",
 ]
 
 [[package]]
@@ -6787,6 +6788,7 @@ dependencies = [
  "spatial360-domain",
  "spatial360-engine",
  "spatial360-ffmpeg",
+ "spatial360-wav",
  "ureq",
  "winresource",
 ]
@@ -6838,6 +6840,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "spatial360-wav"
+version = "0.6.0"
+dependencies = [
+ "spatial360-domain",
+ "spatial360-engine",
+ "spatial360-ffmpeg",
+ "tempfile",
+]
+
+[[package]]
 name = "spatial360-web"
 version = "0.6.0"
 dependencies = [
@@ -6846,6 +6858,7 @@ dependencies = [
  "serde_json",
  "spatial360-domain",
  "spatial360-ffmpeg",
+ "spatial360-wav",
  "wasm-bindgen",
 ]
 

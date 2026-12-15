@@ -221,7 +221,37 @@ impl Converter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::InMemory;
+
+    /// Decoded audio held in memory, read a chunk at a time.
+    pub struct InMemory {
+        channels: usize,
+        rate: u32,
+        samples: Vec<f32>,
+        at: usize,
+    }
+
+    impl InMemory {
+        pub fn new(channels: usize, rate: u32, samples: Vec<f32>) -> Self {
+            Self { channels, rate, samples, at: 0 }
+        }
+    }
+
+    impl AudioIn for InMemory {
+        fn channels(&self) -> usize {
+            self.channels
+        }
+
+        fn rate(&self) -> u32 {
+            self.rate
+        }
+
+        fn read(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+            let end = self.samples.len().min(self.at + 4096 * self.channels);
+            out.extend_from_slice(&self.samples[self.at..end]);
+            self.at = end;
+            Ok(!out.is_empty())
+        }
+    }
 
     fn convert(mut converter: Converter) -> Vec<f32> {
         let mut out = Vec::new();

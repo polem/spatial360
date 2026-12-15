@@ -149,6 +149,7 @@ crates/
                      no files, processes or threads (clippy's disallowed lists)
   engine/            the encode use case over a Source and a Sink: probe, validate,
                      convert, write, inject, verify
+  adapters/wav/      Source and Sink for WAV, BWF and RF64, in process
   adapters/ffmpeg/   Source and Sink over the ffmpeg and ffprobe processes
   adapters/avf/      Source and Sink over AVFoundation (macOS)
   cli/ app/ web/     wire the adapters to the domain
@@ -161,13 +162,18 @@ crates/
 - **Domain:** converts the layout, reduces HOA to FOA, rotates the sound field
   and resamples to 48 kHz (`rubato`) on f32 buffers, so a `Sink` only gets
   ambiX PCM. Box injection stays in the domain and is the same for every `Sink`.
+- **No extra process:** WAV inputs are read and WAV outputs written in
+  process, so an encode never decodes in one process and muxes in another:
+  a MOV runs one ffmpeg (none with AVFoundation), a WAV target none. Only a
+  spatial or head-locked input that is not WAV is decoded by ffmpeg.
 - **Choice:** each adapter declares the jobs it can do (`Source::supports` by
-  path, `Sink::supports` by `Mux`), decided before running; `Prefer(native,
-  ffmpeg)` uses the native one when it covers the job, ffmpeg otherwise; a
-  source that claims a file it then cannot open falls back to ffmpeg. The
-  CLI's `--backend auto|ffmpeg|native` forces one for debugging. The web app
-  offers only what its adapters cover: it decodes each input whole with
-  ffmpeg.wasm, converts a second at a time in wasm, then muxes, so very long
+  path, `Sink::supports` by `Mux`), decided before running; the backend is
+  `Prefer(Wav, Prefer(native, ffmpeg))`: the first adapter that covers the job
+  runs it, and a source that claims a file it then cannot open falls back to
+  the next. The CLI's `--backend auto|ffmpeg|native` picks what follows `Wav`
+  for debugging. The web app reads WAV bytes in wasm (ffmpeg.wasm converts
+  other formats), converts a second at a time, writes a WAV target itself and
+  runs ffmpeg.wasm once to mux a MOV; it holds each input whole, so very long
   HOA files can exhaust the tab's memory.
 - **Per OS:** ffmpeg everywhere. On macOS, AVFoundation probes and decodes
   `.wav`, `.aif(f)`, `.caf`, `.mov`, `.mp4`, `.m4v`, `.m4a` (not `.wave`,

@@ -135,42 +135,41 @@ export async function cancel() {
   await loaded
 }
 
-/** Decodes `path`'s audio to interleaved f32 in memory. */
-async function decode(path: string): Promise<Float32Array> {
-  const raw = `/decoded-${next++}.f32`
-  const code = await ffmpeg.exec(core.decodeArgs(path, raw))
-  if (code !== 0) throw new Error(`ffmpeg could not decode ${path} (code ${code})`)
-  const bytes = (await ffmpeg.readFile(raw)) as Uint8Array<ArrayBuffer>
-  await ffmpeg.deleteFile(raw)
-  return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)
+/** The WAV bytes of the input at `path`: the file itself, or ffmpeg's conversion of any other format. */
+async function wavBytes(path: string): Promise<Uint8Array> {
+  const file = mounted.get(path.slice(0, path.lastIndexOf('/')))
+  if (file && /\.(wav|wave|bwf|rf64)$/i.test(path)) return new Uint8Array(await file.arrayBuffer())
+  const wav = `/converted-${next++}.wav`
+  const code = await ffmpeg.exec(core.toWavArgs(path, wav))
+  if (code !== 0) throw new Error(`ffmpeg could not read ${path} (code ${code})`)
+  const bytes = (await ffmpeg.readFile(wav)) as Uint8Array
+  await ffmpeg.deleteFile(wav)
+  return bytes
 }
 
-/** `probes` are the inputs' ffprobe JSON, as `add` returned them. */
-export async function encode(
-  job: JobSpec,
-  layout: string,
-  probes: { spatial: string; headLocked?: string },
-  onProgress: (fraction: number) => void,
-): Promise<Blob> {
+export async function encode(job: JobSpec, layout: string, onProgress: (fraction: number) => void): Promise<Blob> {
   await loaded
   const output = `/${job.output}`
   const spec = JSON.stringify({ ...job, output })
   const run = generation
-  const headLocked = job.headLocked ? await decode(job.headLocked) : undefined
-  const renderer = new core.Renderer(spec, layout, await decode(job.spatial), probes.spatial, headLocked, probes.headLocked)
-  const chunks: Uint8Array[] = []
+  const headLocked = job.headLocked ? await wavBytes(job.headLocked) : undefined
+  const renderer = new core.Renderer(spec, layout, await wavBytes(job.spatial), headLocked)
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  let header: Uint8Array | undefined
   try {
     for (let chunk = renderer.next(); chunk; chunk = renderer.next()) {
-      chunks.push(chunk)
+      chunks.push(chunk as Uint8Array<ArrayBuffer>)
       onProgress(renderer.progress() / 2)
       await new Promise((resolve) => setTimeout(resolve))
       if (run !== generation) throw new Error('cancelled')
     }
+    header = renderer.wavHeader()
   } finally {
     renderer.free()
   }
+  if (header) return new Blob([header as Uint8Array<ArrayBuffer>, ...chunks], { type: 'audio/wav' })
   const audio = `/audio-${next++}.s24`
-  await ffmpeg.writeFile(audio, new Uint8Array(await new Blob(chunks as Uint8Array<ArrayBuffer>[]).arrayBuffer()))
+  await ffmpeg.writeFile(audio, new Uint8Array(await new Blob(chunks).arrayBuffer()))
   chunks.length = 0
   const progress = ({ progress }: { progress: number }) => onProgress(0.5 + Math.min(Math.max(progress, 0), 1) / 2)
   ffmpeg.on('progress', progress)
@@ -188,8 +187,7 @@ export async function encode(
   const bytes = (await ffmpeg.readFile(output)) as Uint8Array<ArrayBuffer>
   await ffmpeg.deleteFile(output)
   if (probed === null) throw new Error('the written file cannot be read back')
-  const rewrite = core.finish(bytes, spec, probed)
-  if (!rewrite) return new Blob([bytes], { type: 'audio/wav' })
+  const rewrite = core.finish(bytes, spec, probed)!
   const { keep, freeAt, moov } = rewrite
   rewrite.free()
   if (freeAt !== undefined) bytes.set(new TextEncoder().encode('free'), freeAt)

@@ -8,6 +8,7 @@ license.workspace = true
 spatial360-domain = { path = "../domain" }
 spatial360-engine = { path = "../engine" }
 spatial360-ffmpeg = { path = "../adapters/ffmpeg" }
+spatial360-wav = { path = "../adapters/wav" }
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 

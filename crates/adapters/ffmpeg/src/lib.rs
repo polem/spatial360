@@ -44,7 +44,7 @@ impl Sink for Ffmpeg {
 }
 
 /// ffmpeg arguments that decode the first audio stream of `input` to raw interleaved f32 at `output`.
-pub fn decode_args(input: &Path, output: &Path) -> Vec<OsString> {
+fn decode_args(input: &Path, output: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-i"].map(OsString::from).into();
     args.push(input.into());
     args.extend(["-map", "0:a:0", "-f", "f32le", "-c:a", "pcm_f32le", "-y"].map(OsString::from));

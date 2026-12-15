@@ -5,11 +5,10 @@ use anyhow::Context as _;
 use clap::{Parser, Subcommand, ValueEnum};
 #[cfg(target_os = "macos")]
 use spatial360_avf::AvFoundation;
-use spatial360_domain::{InitialView, Job, Layout, Sink, Source, StereoMode, Target};
-#[cfg(target_os = "macos")]
-use spatial360_domain::Prefer;
+use spatial360_domain::{InitialView, Job, Layout, Prefer, Sink, Source, StereoMode, Target};
 use spatial360_engine::{encode, inspect};
 use spatial360_ffmpeg::{Ffmpeg, set_tool_dir};
+use spatial360_wav::Wav;
 
 #[derive(Parser)]
 #[command(version, about = "Package spatial audio for 360° video")]
@@ -49,7 +48,7 @@ enum Command {
         /// Named after the inputs when omitted (<video>_360.mov, <spatial>_ambix.wav…)
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// auto picks AVFoundation on macOS when it covers the job, else ffmpeg; native is AVFoundation only
+        /// WAV is always read and written in process; for the rest auto picks AVFoundation on macOS when it covers the job, else ffmpeg; native never runs ffmpeg
         #[arg(long, value_enum, default_value_t = Backend::Auto)]
         backend: Backend,
     },
@@ -65,19 +64,19 @@ enum Backend {
 }
 
 #[cfg(target_os = "macos")]
-fn backend(backend: Backend) -> anyhow::Result<(&'static dyn Source, &'static dyn Sink)> {
-    Ok(match backend {
-        Backend::Auto => (&Prefer(AvFoundation, Ffmpeg), &Prefer(AvFoundation, Ffmpeg)),
-        Backend::Ffmpeg => (&Ffmpeg, &Ffmpeg),
-        Backend::Native => (&AvFoundation, &AvFoundation),
-    })
+fn backend(backend: Backend) -> (&'static dyn Source, &'static dyn Sink) {
+    match backend {
+        Backend::Auto => (&Prefer(Wav, Prefer(AvFoundation, Ffmpeg)), &Prefer(Wav, Prefer(AvFoundation, Ffmpeg))),
+        Backend::Ffmpeg => (&Prefer(Wav, Ffmpeg), &Prefer(Wav, Ffmpeg)),
+        Backend::Native => (&Prefer(Wav, AvFoundation), &Prefer(Wav, AvFoundation)),
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn backend(backend: Backend) -> anyhow::Result<(&'static dyn Source, &'static dyn Sink)> {
+fn backend(backend: Backend) -> (&'static dyn Source, &'static dyn Sink) {
     match backend {
-        Backend::Native => anyhow::bail!("--backend native needs macOS"),
-        Backend::Auto | Backend::Ffmpeg => Ok((&Ffmpeg, &Ffmpeg)),
+        Backend::Auto | Backend::Ffmpeg => (&Prefer(Wav, Ffmpeg), &Prefer(Wav, Ffmpeg)),
+        Backend::Native => (&Wav, &Wav),
     }
 }
 
@@ -86,7 +85,7 @@ fn main() -> anyhow::Result<()> {
     set_tool_dir(cli.ffmpeg_dir);
     match cli.command {
         Command::Encode { output_format, spatial, spatial_format, headlocked, video, video_layout, yaw, pitch, roll, output, backend: chosen } => {
-            let (source, sink) = backend(chosen)?;
+            let (source, sink) = backend(chosen);
             let output = output
                 .or_else(|| output_format.default_output(&spatial, video.as_deref()))
                 .context("--output is required without --video")?;

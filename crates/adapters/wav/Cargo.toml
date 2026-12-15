@@ -1,0 +1,13 @@
+[package]
+name = "spatial360-wav"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+spatial360-domain = { path = "../../domain" }
+
+[dev-dependencies]
+spatial360-engine = { path = "../../engine" }
+spatial360-ffmpeg = { path = "../ffmpeg" }
+tempfile = "3"

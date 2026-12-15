@@ -8,10 +8,10 @@ use js_sys::Uint8Array;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use spatial360_domain::{
-    AudioIn, Converter, InMemory, InitialView, Job, LAYOUTS, Layout, Media, STEREO_MODES, TARGETS, Target, check_media, inspect_from,
+    Converter, InitialView, Job, LAYOUTS, Layout, Media, STEREO_MODES, TARGETS, Target, check_media, inspect_from,
     SAMPLE_RATE, plan_injection, sort_probed, pack_s24, verify_media,
 };
-use spatial360_ffmpeg::{FFPROBE_ARGS, decode_args, media_from_json, mux_args};
+use spatial360_ffmpeg::{FFPROBE_ARGS, media_from_json, mux_args};
 use wasm_bindgen::prelude::*;
 
 type JsResult<T> = Result<T, JsError>;
@@ -148,49 +148,34 @@ fn strings(args: Vec<std::ffi::OsString>) -> Vec<String> {
     args.into_iter().map(|a| a.to_string_lossy().into_owned()).collect()
 }
 
-/// ffmpeg arguments that decode `input`'s audio to raw f32 at `output`.
-#[wasm_bindgen(js_name = decodeArgs)]
-pub fn decode(input: &str, output: &str) -> Vec<String> {
-    strings(decode_args(Path::new(input), Path::new(output)))
+/// ffmpeg arguments that turn `input`'s audio into a float WAV at `output`, for inputs that are not WAV.
+#[wasm_bindgen(js_name = toWavArgs)]
+pub fn to_wav_args(input: &str, output: &str) -> Vec<String> {
+    ["-hide_banner", "-nostdin", "-y", "-i", input, "-map", "0:a:0", "-c:a", "pcm_f32le", "-f", "wav", output].map(String::from).into()
 }
 
-fn decoded(samples: Vec<f32>, probe: &str) -> JsResult<Box<dyn AudioIn>> {
-    let audio = media(probe)?.audio.ok_or_else(|| JsError::new("no audio stream"))?;
-    let (Some(channels), Some(rate)) = (audio.channels, audio.sample_rate) else { return Err(JsError::new("unknown channels or rate")) };
-    Ok(Box::new(InMemory::new(channels as usize, rate, samples)))
-}
-
-/// The job's audio as raw 24-bit little-endian PCM, about a second per `next`, so the page can show
-/// progress and cancel between calls.
+/// The job's audio, from its inputs' WAV bytes, as raw 24-bit little-endian PCM about a second per
+/// `next`, so the page can show progress and cancel between calls.
 #[wasm_bindgen]
 pub struct Renderer {
     converter: Converter,
     frames: Vec<f32>,
     channels: usize,
-    done: f64,
+    has_video: bool,
+    done: u64,
     total: f64,
 }
 
 #[wasm_bindgen]
 impl Renderer {
     #[wasm_bindgen(constructor)]
-    pub fn new(
-        job_spec: &str,
-        layout: &str,
-        spatial: Vec<f32>,
-        spatial_probe: &str,
-        head_locked: Option<Vec<f32>>,
-        head_locked_probe: Option<String>,
-    ) -> JsResult<Renderer> {
+    pub fn new(job_spec: &str, layout: &str, spatial: Vec<u8>, head_locked: Option<Vec<u8>>) -> JsResult<Renderer> {
         let (job, layout) = (job(job_spec)?, layout.parse::<Layout>().map_err(js_error)?);
-        let samples_per_second = media(spatial_probe)?.audio.and_then(|a| Some(f64::from(a.sample_rate? * a.channels?))).unwrap_or(1.0);
-        let total = spatial.len() as f64 / samples_per_second * f64::from(SAMPLE_RATE);
-        let head_locked = match (head_locked, head_locked_probe) {
-            (Some(samples), Some(probe)) => Some(decoded(samples, &probe)?),
-            _ => None,
-        };
-        let converter = Converter::for_job(&job, layout, decoded(spatial, spatial_probe)?, head_locked)?;
-        Ok(Renderer { converter, frames: Vec::new(), channels: job.channels(), done: 0.0, total })
+        let duration = spatial360_wav::media(&spatial[..])?.audio.and_then(|a| a.duration).unwrap_or_default();
+        let head_locked = head_locked.map(|bytes| spatial360_wav::decoder(Cursor::new(bytes))).transpose()?;
+        let converter = Converter::for_job(&job, layout, spatial360_wav::decoder(Cursor::new(spatial))?, head_locked)?;
+        let total = duration * f64::from(SAMPLE_RATE);
+        Ok(Renderer { converter, frames: Vec::new(), channels: job.channels(), has_video: job.target.has_video(), done: 0, total })
     }
 
     /// The next PCM, or `undefined` once everything is converted.
@@ -201,14 +186,20 @@ impl Renderer {
             return Ok(None);
         }
         pack_s24(&self.frames, &mut pcm);
-        self.done += (self.frames.len() / self.channels) as f64;
+        self.done += (self.frames.len() / self.channels) as u64;
         self.frames.clear();
         Ok(Some(pcm))
     }
 
     /// The share of the audio converted so far, 0 to 1.
     pub fn progress(&self) -> f64 {
-        (self.done / self.total).min(1.0)
+        (self.done as f64 / self.total).min(1.0)
+    }
+
+    /// For an audio-only target, the WAV header to put before all the PCM `next` gave.
+    #[wasm_bindgen(js_name = wavHeader)]
+    pub fn wav_header(&self) -> Option<Vec<u8>> {
+        (!self.has_video).then(|| spatial360_wav::header(self.channels, self.done * 3 * self.channels as u64))
     }
 }
 

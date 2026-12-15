@@ -17,13 +17,15 @@ use spatial360_domain::{
 #[cfg(target_os = "macos")]
 use spatial360_avf::AvFoundation;
 use spatial360_engine::{check, describe, encode, sort_inputs};
+use spatial360_domain::Prefer;
 use spatial360_ffmpeg::{Ffmpeg, set_tool_dir, tool_dir};
+use spatial360_wav::Wav;
 
-/// AVFoundation for the jobs it covers, ffmpeg for the rest.
+/// WAV in process, then AVFoundation for the jobs it covers, ffmpeg for the rest.
 #[cfg(target_os = "macos")]
-static BACKEND: spatial360_domain::Prefer<AvFoundation, Ffmpeg> = spatial360_domain::Prefer(AvFoundation, Ffmpeg);
+static BACKEND: Prefer<Wav, Prefer<AvFoundation, Ffmpeg>> = Prefer(Wav, Prefer(AvFoundation, Ffmpeg));
 #[cfg(not(target_os = "macos"))]
-static BACKEND: Ffmpeg = Ffmpeg;
+static BACKEND: Prefer<Wav, Ffmpeg> = Prefer(Wav, Ffmpeg);
 
 actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, CheckForUpdates, Quit]);
 
