@@ -31,7 +31,7 @@ The `.zip` is the portable version: extract it anywhere and run
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install ./spatial360_0.5.0_amd64.deb
+sudo apt install ./spatial360_0.5.1_amd64.deb
 ```
 
 ffmpeg 4.4 or later is installed from your distribution with it.
