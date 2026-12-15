@@ -17,6 +17,7 @@ use spatial360_core::{
 
 actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, CheckForUpdates, Quit]);
 
+mod illustration;
 mod update;
 
 const YOUTUBE_HELP: &str = "https://polem.github.io/spatial360/guide.html#upload-to-youtube";
@@ -854,6 +855,7 @@ impl EncoderWindow {
                     .justify_center()
                     .gap_3()
                     .text_center()
+                    .when(target.has_video(), |empty| empty.child(illustration::merge(palette.muted, cx.theme().button_primary, palette.card)))
                     .child(div().text_size(look.text_size() + px(4.)).font_weight(FontWeight::SEMIBOLD).child("Drop your files on this window"))
                     .child(div().max_w(px(360.)).text_color(palette.muted).child(needs))
                     .child(
@@ -1058,6 +1060,7 @@ impl Render for EncoderWindow {
         match self.encoding {
             Some(_) => root,
             None => root
+                .group(illustration::DROP_GROUP)
                 .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent))
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.add_files(paths.paths().to_vec(), cx))),
         }
@@ -1153,6 +1156,7 @@ pub fn init(cx: &mut App) {
     set_tool_dir(load_tool_dir());
     Theme::sync_system_appearance(None, cx);
     apply_accent(cx);
+    illustration::follow_reduce_motion(cx);
     let [encode, cancel, open, quit] = if cfg!(target_os = "macos") {
         ["cmd-e", "cmd-.", "cmd-o", "cmd-q"]
     } else {

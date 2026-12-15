@@ -6455,6 +6455,7 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "muda",
+ "objc2-app-kit 0.3.2",
  "raw-window-handle",
  "serde",
  "smol",
