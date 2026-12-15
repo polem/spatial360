@@ -59,6 +59,8 @@ pub struct Check {
     pub issues: Vec<Issue>,
     /// Of the video for video targets, else of the spatial audio.
     pub duration: Option<f64>,
+    /// Of the video, in `Stream::codec`'s vocabulary.
+    pub video_codec: Option<String>,
 }
 
 impl Check {
@@ -85,7 +87,8 @@ pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, vide
         Some(v) => v.video.as_ref().and_then(|s| s.duration),
         None => spatial.audio.as_ref().and_then(|s| s.duration),
     };
-    Check { layout, resampled, issues, duration }
+    let video_codec = video.and_then(|v| v.video.as_ref()?.codec.clone());
+    Check { layout, resampled, issues, duration, video_codec }
 }
 
 /// Checks a written file from its probe, then for a video target the metadata `inspect` reads back.

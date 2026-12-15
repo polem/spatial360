@@ -150,7 +150,7 @@ crates/
   engine/            the encode use case over a Source and a Sink: probe, validate,
                      convert, write, inject, verify
   adapters/ffmpeg/   Source and Sink over the ffmpeg and ffprobe processes
-  adapters/avf/      Source and Sink over AVFoundation (macOS), scope set by the spike
+  adapters/avf/      Source and Sink over AVFoundation (macOS)
   cli/ app/ web/     wire the adapters to the domain
 ```
 
@@ -161,11 +161,16 @@ crates/
 - **Domain:** converts the layout, reduces HOA to FOA, rotates the sound field
   and resamples to 48 kHz (`rubato`) on f32 buffers, so a `Sink` only gets
   ambiX PCM. Box injection stays in the domain and is the same for every `Sink`.
-- **Choice:** each adapter declares the jobs it can do; the native one is used
-  when it covers the job, ffmpeg otherwise. The CLI's `--backend ffmpeg|native`
-  forces one for debugging. The web app offers only what its adapters cover.
-- **Per OS:** ffmpeg everywhere. On macOS, AVFoundation probes, reads WAV,
-  grabs preview frames (not DNxHR) and muxes PCM into MOV (§9); ffmpeg keeps AAC
+- **Choice:** each adapter declares the jobs it can do (`Source::supports` by
+  path, `Sink::supports` by `Mux`), decided before running; `Prefer(native,
+  ffmpeg)` uses the native one when it covers the job, ffmpeg otherwise. The
+  CLI's `--backend auto|ffmpeg|native` forces one for debugging. The web app
+  offers only what its adapters cover.
+- **Per OS:** ffmpeg everywhere. On macOS, AVFoundation probes and decodes
+  `.wav`, `.aif(f)`, `.caf`, `.mov`, `.mp4`, `.m4v`, `.m4a` (not `.wave`,
+  `.bwf`, `.rf64`: AVURLAsset picks the format by extension and finds no track),
+  and muxes 4 or 6 ch PCM into MOV over an H.264, HEVC or ProRes video from a
+  `.mov`/`.mp4`/`.m4v` (§9); preview frames (not DNxHR) come with M4. ffmpeg keeps AAC
   (Apple's encoder only labels 4 channels as quad), MP4, Matroska and whatever
   AVFoundation cannot open. The `-no-ffmpeg` DMG becomes the default: features
   that need ffmpeg show "Needs ffmpeg" with Locate…; the DMG bundling ffmpeg
@@ -249,8 +254,8 @@ Next, in order, one release each:
 
   | Job | Result |
   |---|---|
-  | AVAssetWriter MOV: 4/6 ch 24-bit LPCM (`HOA_ACN_SN3D\|4`, `DiscreteInOrder\|6`) with H.264, HEVC or ProRes passthrough | Works: PCM and video packets byte-identical; `moov` last by default; `plan_injection` and `inspect` work unchanged |
-  | Dates | `mvhd`/`tkhd`/`mdhd` creation and modification times change each second; no API to set them |
+  | AVAssetWriter MOV: 4/6 ch 24-bit LPCM (`HOA_ACN_SN3D\|4`, `DiscreteInOrder\|6`) with H.264, HEVC or ProRes passthrough | Works: PCM and video packets byte-identical to the ffmpeg sink; `moov` last by default. A video sample entry may end with a 32-bit zero terminator (seen with ffmpeg-made MP4 sources): `plan_injection` adds its boxes before it |
+  | Dates | `mvhd`/`tkhd`/`mdhd` creation and modification times change each second; no API to set them. Once `plan_injection` zeroes them, two encodes are byte-identical; the container bytes differ from ffmpeg's |
   | 4 ch AAC (AudioToolbox) | Encoder offers no HOA or discrete layout, only quad; with a quad label order survives and 512 kb/s needs constant-bitrate mode |
   | Frame (AVAssetImageGenerator) | ProRes and 8K HEVC work, colour-managed; DNxHR fails |
   | 16 ch and RF64 WAV to f32 | Works, all channels exact |

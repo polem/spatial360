@@ -20,6 +20,8 @@ pub trait AudioOut {
 }
 
 pub trait Source: Sync {
+    /// Whether this source reads `path`, decided before running.
+    fn supports(&self, path: &Path) -> bool;
     fn probe(&self, path: &Path) -> Result<Media>;
     fn audio(&self, path: &Path) -> Result<Box<dyn AudioIn>>;
 }
@@ -37,8 +39,48 @@ pub struct Mux<'a> {
     pub video: Option<&'a Path>,
     pub channels: usize,
     pub container: Container,
+    /// Of `video`, in `Stream::codec`'s vocabulary.
+    pub video_codec: Option<&'a str>,
 }
 
 pub trait Sink: Sync {
+    /// Whether this sink writes `mux`, decided before running.
+    fn supports(&self, mux: &Mux) -> bool;
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>>;
+}
+
+/// `A` for what it supports, `B` for the rest.
+pub struct Prefer<A, B>(pub A, pub B);
+
+impl<A: Source, B: Source> Source for Prefer<A, B> {
+    fn supports(&self, path: &Path) -> bool {
+        self.0.supports(path) || self.1.supports(path)
+    }
+
+    fn probe(&self, path: &Path) -> Result<Media> {
+        match self.0.supports(path) {
+            true => self.0.probe(path),
+            false => self.1.probe(path),
+        }
+    }
+
+    fn audio(&self, path: &Path) -> Result<Box<dyn AudioIn>> {
+        match self.0.supports(path) {
+            true => self.0.audio(path),
+            false => self.1.audio(path),
+        }
+    }
+}
+
+impl<A: Sink, B: Sink> Sink for Prefer<A, B> {
+    fn supports(&self, mux: &Mux) -> bool {
+        self.0.supports(mux) || self.1.supports(mux)
+    }
+
+    fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>> {
+        match self.0.supports(mux) {
+            true => self.0.open(mux),
+            false => self.1.open(mux),
+        }
+    }
 }

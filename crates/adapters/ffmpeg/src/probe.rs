@@ -33,7 +33,7 @@ pub fn probe(path: &Path) -> Result<Media> {
 
 /// ffprobe arguments before the file name; `media_from_json` reads their output.
 pub const FFPROBE_ARGS: [&str; 6] =
-    ["-v", "error", "-of", "json", "-show_entries", "stream=codec_type,channels,sample_rate,width,height,r_frame_rate,duration"];
+    ["-v", "error", "-of", "json", "-show_entries", "stream=codec_type,codec_name,channels,sample_rate,width,height,r_frame_rate,duration"];
 
 fn run_ffprobe(path: &Path) -> Result<Media> {
     let out = tool("ffprobe").args(FFPROBE_ARGS).arg(path).output().map_err(|source| spawn_error("ffprobe", source))?;
@@ -51,6 +51,7 @@ struct Probed {
 #[derive(Deserialize)]
 struct ProbedStream {
     codec_type: String,
+    codec_name: Option<String>,
     channels: Option<u32>,
     sample_rate: Option<String>,
     width: Option<u32>,
@@ -73,6 +74,7 @@ impl ProbedStream {
             height: self.height,
             frame_rate,
             duration: self.duration.as_deref().and_then(|d| d.parse().ok()),
+            codec: self.codec_name.clone(),
         }
     }
 }

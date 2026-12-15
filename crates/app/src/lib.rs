@@ -14,8 +14,16 @@ use spatial360_domain::{
     Check, Error, Field, InitialView, Job, LAYOUTS, Layout, Progress, Role, STEREO_MODES, Severity, StereoMode, TARGETS, Target,
     format_size,
 };
+#[cfg(target_os = "macos")]
+use spatial360_avf::AvFoundation;
 use spatial360_engine::{check, describe, encode, sort_inputs};
 use spatial360_ffmpeg::{Ffmpeg, set_tool_dir, tool_dir};
+
+/// AVFoundation for the jobs it covers, ffmpeg for the rest.
+#[cfg(target_os = "macos")]
+static BACKEND: spatial360_domain::Prefer<AvFoundation, Ffmpeg> = spatial360_domain::Prefer(AvFoundation, Ffmpeg);
+#[cfg(not(target_os = "macos"))]
+static BACKEND: Ffmpeg = Ffmpeg;
 
 actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, CheckForUpdates, Quit]);
 
@@ -465,7 +473,7 @@ impl EncoderWindow {
     }
 
     fn add_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let sorted = cx.background_spawn(async move { sort_inputs(&Ffmpeg, &paths) });
+        let sorted = cx.background_spawn(async move { sort_inputs(&BACKEND, &paths) });
         cx.spawn(async move |this, cx| {
             let sorted = sorted.await;
             this.update(cx, |this, cx| {
@@ -488,7 +496,7 @@ impl EncoderWindow {
     fn describe(&mut self, kind: SlotKind, cx: &mut Context<Self>) {
         let Some(path) = self.slot(kind).map(|slot| slot.path.clone()) else { return };
         let probe = path.clone();
-        let summary = cx.background_spawn(async move { describe(&Ffmpeg, &probe).map_err(|e| e.to_string()) });
+        let summary = cx.background_spawn(async move { describe(&BACKEND, &probe).map_err(|e| e.to_string()) });
         cx.spawn(async move |this, cx| {
             let summary = summary.await;
             this.update(cx, |this, cx| {
@@ -554,7 +562,7 @@ impl EncoderWindow {
             cx.notify();
             return;
         };
-        let result = cx.background_spawn(async move { check(&job, &Ffmpeg).map_err(|e| e.to_string()) });
+        let result = cx.background_spawn(async move { check(&job, &BACKEND).map_err(|e| e.to_string()) });
         cx.spawn(async move |this, cx| {
             let result = result.await;
             this.update(cx, |this, cx| {
@@ -577,7 +585,7 @@ impl EncoderWindow {
         let (tx, rx) = smol::channel::unbounded();
         let flag = cancel.clone();
         let work = cx.background_spawn(async move {
-            encode(&job, &Ffmpeg, &Ffmpeg, &flag, |p| {
+            encode(&job, &BACKEND, &BACKEND, &flag, |p| {
                 let _ = tx.send_blocking(p);
             })
             .map(|_| {

@@ -13,6 +13,8 @@ pub struct Stream {
     pub height: Option<u32>,
     pub frame_rate: Option<f64>,
     pub duration: Option<f64>,
+    /// In ffprobe's `codec_name` vocabulary: `h264`, `hevc`, `prores`, `pcm_s24le`…
+    pub codec: Option<String>,
 }
 
 fn clock(seconds: f64) -> String {

@@ -2,8 +2,12 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::Context as _;
-use clap::{Parser, Subcommand};
-use spatial360_domain::{InitialView, Job, Layout, StereoMode, Target};
+use clap::{Parser, Subcommand, ValueEnum};
+#[cfg(target_os = "macos")]
+use spatial360_avf::AvFoundation;
+use spatial360_domain::{InitialView, Job, Layout, Sink, Source, StereoMode, Target};
+#[cfg(target_os = "macos")]
+use spatial360_domain::Prefer;
 use spatial360_engine::{encode, inspect};
 use spatial360_ffmpeg::{Ffmpeg, set_tool_dir};
 
@@ -45,16 +49,44 @@ enum Command {
         /// Named after the inputs when omitted (<video>_360.mov, <spatial>_ambix.wav…)
         #[arg(short, long)]
         output: Option<PathBuf>,
+        /// auto picks AVFoundation on macOS when it covers the job, else ffmpeg; native is AVFoundation only
+        #[arg(long, value_enum, default_value_t = Backend::Auto)]
+        backend: Backend,
     },
     /// Print the spherical metadata found in a MOV/MP4
     Inspect { file: PathBuf },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Backend {
+    Auto,
+    Ffmpeg,
+    Native,
+}
+
+#[cfg(target_os = "macos")]
+fn backend(backend: Backend) -> anyhow::Result<(&'static dyn Source, &'static dyn Sink)> {
+    Ok(match backend {
+        Backend::Auto => (&Prefer(AvFoundation, Ffmpeg), &Prefer(AvFoundation, Ffmpeg)),
+        Backend::Ffmpeg => (&Ffmpeg, &Ffmpeg),
+        Backend::Native => (&AvFoundation, &AvFoundation),
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn backend(backend: Backend) -> anyhow::Result<(&'static dyn Source, &'static dyn Sink)> {
+    match backend {
+        Backend::Native => anyhow::bail!("--backend native needs macOS"),
+        Backend::Auto | Backend::Ffmpeg => Ok((&Ffmpeg, &Ffmpeg)),
+    }
 }
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     set_tool_dir(cli.ffmpeg_dir);
     match cli.command {
-        Command::Encode { output_format, spatial, spatial_format, headlocked, video, video_layout, yaw, pitch, roll, output } => {
+        Command::Encode { output_format, spatial, spatial_format, headlocked, video, video_layout, yaw, pitch, roll, output, backend: chosen } => {
+            let (source, sink) = backend(chosen)?;
             let output = output
                 .or_else(|| output_format.default_output(&spatial, video.as_deref()))
                 .context("--output is required without --video")?;
@@ -68,7 +100,7 @@ fn main() -> anyhow::Result<()> {
                 initial_view: InitialView { yaw, pitch, roll },
                 output,
             };
-            let result = encode(&job, &Ffmpeg, &Ffmpeg, &AtomicBool::new(false), |p| eprint!("\r{p:<12}"));
+            let result = encode(&job, source, sink, &AtomicBool::new(false), |p| eprint!("\r{p:<12}"));
             eprintln!();
             let report = result?;
             report.warnings.iter().for_each(|w| eprintln!("{w}"));

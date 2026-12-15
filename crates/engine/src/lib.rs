@@ -57,7 +57,7 @@ pub fn encode(job: &Job, source: &dyn Source, sink: &dyn Sink, cancel: &AtomicBo
     };
 
     let partial = job.output.with_extension(format!("partial.{}", job.target.extension()));
-    let result = write(job, layout, check.duration, source, sink, &partial, cancel, &mut on_progress).and_then(|()| {
+    let result = write(job, layout, &check, source, sink, &partial, cancel, &mut on_progress).and_then(|()| {
         if job.target.has_video() {
             on_progress(Progress::Inject);
             inject(&partial, job.stereo, job.initial_view, job.head_locked.is_some())?;
@@ -82,7 +82,7 @@ pub fn encode(job: &Job, source: &dyn Source, sink: &dyn Sink, cancel: &AtomicBo
 fn write(
     job: &Job,
     layout: Layout,
-    duration: Option<f64>,
+    check: &Check,
     source: &dyn Source,
     sink: &dyn Sink,
     output: &Path,
@@ -93,8 +93,9 @@ fn write(
     let mut converter = Converter::for_job(job, layout, source.audio(&job.spatial)?, head_locked)?;
     let channels = converter.channels();
     let video = job.video.as_deref().filter(|_| job.target.has_video());
-    let mut out = sink.open(&Mux { output, video, channels, container: job.target.container() })?;
-    let total = duration.map(|d| d * f64::from(SAMPLE_RATE)).filter(|t| *t > 0.0);
+    let video_codec = check.video_codec.as_deref();
+    let mut out = sink.open(&Mux { output, video, channels, container: job.target.container(), video_codec })?;
+    let total = check.duration.map(|d| d * f64::from(SAMPLE_RATE)).filter(|t| *t > 0.0);
     let (mut frames, mut samples, mut written) = (Vec::new(), Vec::new(), 0usize);
     while converter.next(&mut frames)? {
         if cancel.load(Ordering::Relaxed) {

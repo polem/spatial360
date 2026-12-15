@@ -22,6 +22,7 @@ muda = { version = "0.20", default-features = false }
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+spatial360-avf = { path = "../adapters/avf" }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

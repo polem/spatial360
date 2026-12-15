@@ -10,3 +10,6 @@ spatial360-engine = { path = "../engine" }
 spatial360-ffmpeg = { path = "../adapters/ffmpeg" }
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+spatial360-avf = { path = "../adapters/avf" }

@@ -206,7 +206,7 @@ pub fn mux(job_spec: &str, audio: &str) -> JsResult<Vec<String>> {
     let job = job(job_spec)?;
     let video = job.video.as_deref().filter(|_| job.target.has_video());
     let channels = if job.head_locked.is_some() { 6 } else { 4 };
-    Ok(strings(mux_args(&Mux { output: &job.output, video, channels, container: job.target.container() }, Path::new(audio))))
+    Ok(strings(mux_args(&Mux { output: &job.output, video, channels, container: job.target.container(), video_codec: None }, Path::new(audio))))
 }
 
 /// Cut the file to `keep` bytes, write `free` over the 4 bytes at `freeAt`, then append `moov`.

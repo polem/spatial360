@@ -16,6 +16,10 @@ pub use tools::{set_tool_dir, tool_dir, tools_bundled};
 pub struct Ffmpeg;
 
 impl Source for Ffmpeg {
+    fn supports(&self, _: &Path) -> bool {
+        true
+    }
+
     fn probe(&self, path: &Path) -> Result<Media> {
         probe::probe(path)
     }
@@ -30,6 +34,10 @@ impl Source for Ffmpeg {
 }
 
 impl Sink for Ffmpeg {
+    fn supports(&self, _: &Mux) -> bool {
+        true
+    }
+
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>> {
         Ok(Box::new(pipe::Muxer::spawn(&mux_args(mux, Path::new("pipe:0")))?))
     }

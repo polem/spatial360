@@ -9,7 +9,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use spatial360_domain::{Binaural, Layout, PREVIEW_CHANNELS};
 use spatial360_engine::preview;
-use spatial360_ffmpeg::Ffmpeg;
+
+use crate::BACKEND;
 
 /// Frames per block handed to the device; four blocks queued keep direction changes under 100 ms.
 const BLOCK: usize = 1024;
@@ -25,7 +26,7 @@ impl Player {
         let device = cpal::default_host().default_output_device().ok_or("No audio output device")?;
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let config: StreamConfig = supported.config();
-        let mut audio = preview(&Ffmpeg, spatial, layout, head_locked, config.sample_rate).map_err(|e| e.to_string())?;
+        let mut audio = preview(&BACKEND, spatial, layout, head_locked, config.sample_rate).map_err(|e| e.to_string())?;
         let yaw = Arc::new(AtomicU32::new(yaw.to_bits()));
         let (blocks, queue) = sync_channel(4);
         let direction = yaw.clone();
