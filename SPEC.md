@@ -9,11 +9,12 @@ front-end. Own name and look; no third-party branding.
 
 - Same job as the reference encoder: pick inputs, convert the audio layout to
   what the target needs, mux, tag, verify.
-- Native single app on macOS (Apple Silicon) first, Linux second.
-- Deterministic output: same inputs and settings → byte-identical file.
+- Native app on macOS (Apple Silicon), Windows 11 and Linux, plus a web demo
+  that carries what ffmpeg.wasm can do.
+- Deterministic output: same inputs, settings, build and OS → byte-identical
+  file. Native encoders may change bytes across OS versions.
 
-Non-goals (v1): rendering or monitoring spatial audio (binaural, meters,
-loudness), video re-encoding, batch queue, Windows.
+Non-goals: meters and loudness, video re-encoding.
 
 ## 2. Inputs
 
@@ -140,22 +141,36 @@ GPUI notes:
 
 ## 6. Architecture
 
+Hexagonal: a pure domain, two ports, and adapters picked per job.
+
 ```
 crates/
-  core/   layouts, conversion, validation, job planning, MP4/MKV metadata writers
-  cli/    thin binary over core (M1 deliverable, also used in tests)
-  app/    GPUI views and state
+  domain/            layouts, audio DSP, validation, job planning, metadata boxes;
+                     no IO, no process, builds for wasm
+  adapters/ffmpeg/   Source and Sink over the ffmpeg and ffprobe processes
+  adapters/avf/      Source and Sink over AVFoundation (macOS), scope set by the spike
+  cli/ app/ web/     wire the adapters to the domain
 ```
 
-- ffmpeg runs as a bundled sidecar process (`ffmpeg-sidecar`). Progress comes
-  from `-progress pipe:1`.
-- The audio conversion is an ffmpeg `pan` filter built by `core`.
+- **Ports:** `Source` probes an input, decodes its audio to f32 and grabs a
+  video frame for the preview. `Sink` writes the codec and container, with the
+  video copied as is.
+- **Domain:** converts the layout, reduces HOA to FOA, rotates the sound field
+  and resamples to 48 kHz (`rubato`) on f32 buffers, so a `Sink` only gets
+  ambiX PCM. Box injection stays in the domain and is the same for every `Sink`.
+- **Choice:** each adapter declares the jobs it can do; the native one is used
+  when it covers the job, ffmpeg otherwise. The CLI's `--backend ffmpeg|native`
+  forces one for debugging. The web app offers only what its adapters cover.
+- **Per OS:** ffmpeg everywhere. AVFoundation on macOS for the jobs the spike
+  validates. Windows and Linux stay on ffmpeg only: Media Foundation has no
+  4-channel AAC, no MOV sink and caps HEVC decoding at 4096×2304; Linux has no
+  media API besides GStreamer, which adds nothing over ffmpeg.
+- Progress from ffmpeg comes from `-progress pipe:1`.
 - Injection: mux with `moov` at the end, then rewrite only `moov`. Chunk
   offsets do not move, so `stco`/`co64` need no patching.
 - Determinism: `-fflags +bitexact`, `-map_metadata -1`, and a fixed creation
-  time.
-- No trait in front of ffmpeg yet: tests run the real binary on generated
-  fixtures. Add one when a test needs a fake.
+  time; native sinks get their `mvhd`/`tkhd`/`mdhd` dates rewritten with `moov`.
+- Tests run the real adapters on generated fixtures.
 - Bundling ffmpeg means an LGPL build, licence notices in the app, and code
   signing and notarisation of the binary.
 
@@ -188,6 +203,28 @@ crates/
 4. **M4 — Preview:** single-eye frame, initial-view reticle, yaw/pitch/roll.
 5. **M5 — Hybrid 8+2 targets:** only if M0 says go.
 
+Next, in order, one release each:
+
+1. **Yaw sign:** `scripts/yaw-test.sh` builds a labelled equirectangular clip
+   with a click at ambiX +90°, encoded at yaw 0 and 90, for an unlisted
+   YouTube upload. A test pins the convention once the result is in.
+2. **macOS spike:** AVAssetWriter passthrough with HOA-tagged PCM (byte-exact
+   channels, `moov` placement against `plan_injection`), 4-channel AAC, frames
+   from ProRes, 8K HEVC and DNxHR, 16-channel and RF64 WAV. Decides the scope
+   of `adapters/avf`.
+3. **Hexagonal refactor** (§6).
+4. **Preview (M4):** one frame from the middle of the video with two markers:
+   the initial view, and the listening direction from the headphone preview.
+5. **Microphone orientation:** a yaw that rotates the sound field in the
+   output, heard in the headphone preview.
+6. **AAC 4 ch:** "Audio codec: PCM / AAC" at a fixed 512 kb/s, disabled with
+   head-locked audio; offered only once the channel-order round trip passes.
+7. **Containers:** "Container: MOV / MP4" for YouTube with H.264/H.265; a
+   Spatial Matroska (Opus) output format and its audio-only variant.
+8. **Queue:** "Add to queue" freezes the current form; jobs run in order.
+9. **Native touches:** Dock and taskbar progress; a notification when the
+   window is not focused.
+
 ## 9. Open questions
 
 - TBE decoding matrix and the Meta 360 MP4 audio layout (M0).
@@ -197,4 +234,7 @@ crates/
 - Linux external drag-and-drop in GPUI.
 - V1 `InitialViewHeadingDegrees` sign vs V2 `pose_yaw` (counter-clockwise):
   the V1 RFC only shows a −180…180 diagram. We write V1 heading = V2 yaw
-  until a player test says otherwise.
+  until a player test says otherwise. The YouTube check reads V2 when both are
+  present, so it settles the V2 sign only; V1 stays unverified.
+- Apple spatial (APAC) target for Vision Pro and iPhone: to weigh after the
+  macOS spike, once we know whether AVAssetWriter encodes it from FOA.

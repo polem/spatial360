@@ -48,7 +48,7 @@ Pick an output format first; the sections it does not use collapse to one line.
 - **Verified output:** every file is re-read after writing to check its
   channels, sample rate and metadata.
 - **Deterministic:** the same inputs give a byte-identical file with the same
-  build.
+  build on the same OS.
 
 ## Install
 
