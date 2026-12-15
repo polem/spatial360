@@ -1,6 +1,7 @@
 //! Minimal ISO-BMFF / QuickTime box tree: enough to add spherical metadata to `moov`.
 
 use std::io::{Read, Seek, SeekFrom};
+use std::ops::Range;
 
 use crate::spherical::{self, InitialView, StereoMode};
 use crate::{Error, Result};
@@ -172,6 +173,24 @@ fn sample_entry_prefix(handler: &Kind, body: &[u8]) -> Option<usize> {
     }
 }
 
+/// The child boxes of a sample entry body, without the 32-bit zero that ends those AVAssetWriter writes.
+fn sample_entry_children(handler: &Kind, body: &[u8]) -> Option<Range<usize>> {
+    let start = sample_entry_prefix(handler, body)?;
+    let mut end = start;
+    while let Some(size) = body.get(end..end + 4).map(|s| u32::from_be_bytes(s.try_into().unwrap()) as usize).filter(|s| *s >= 8) {
+        end += size;
+    }
+    match body.get(end..) {
+        Some([0, 0, 0, 0]) => Some(start..end),
+        _ => Some(start..body.len()),
+    }
+}
+
+fn add_children(handler: &Kind, entry: &mut Vec<u8>, boxes: Vec<u8>) {
+    let at = sample_entry_children(handler, entry).map_or(entry.len(), |c| c.end);
+    entry.splice(at..at, boxes);
+}
+
 struct TopBox {
     offset: u64,
     header: u64,
@@ -222,16 +241,14 @@ pub fn plan_injection(file: &mut (impl Read + Seek), stereo: StereoMode, view: I
     for trak in tracks.iter_mut().filter(|n| n.kind() == b"trak") {
         match trak.handler().as_ref() {
             Some(b"vide") if !video => {
-                let entry = trak.sample_entry_mut()?;
-                entry.extend(spherical::st3d(stereo));
-                entry.extend(spherical::sv3d(view));
+                add_children(b"vide", trak.sample_entry_mut()?, [spherical::st3d(stereo), spherical::sv3d(view)].concat());
                 if let Node::Container { children, .. } = trak {
                     children.push(Node::Leaf { kind: *b"uuid", body: spherical::uuid_v1_body(stereo, view) });
                 }
                 video = true;
             }
             Some(b"soun") if !audio => {
-                trak.sample_entry_mut()?.extend(spherical::sa3d(head_locked));
+                add_children(b"soun", trak.sample_entry_mut()?, spherical::sa3d(head_locked));
                 audio = true;
             }
             _ => {}
@@ -264,7 +281,7 @@ pub fn inspect_from(file: &mut (impl Read + Seek)) -> Result<Inspection> {
     let mut found = Inspection::default();
     for trak in tracks.iter().filter(|n| n.kind() == b"trak") {
         let (Some(handler), Some(entry)) = (trak.handler(), trak.sample_entry()) else { continue };
-        let Some(children) = sample_entry_prefix(&handler, entry).and_then(|p| entry.get(p..)) else { continue };
+        let Some(children) = sample_entry_children(&handler, entry).and_then(|c| entry.get(c)) else { continue };
         for child in parse(children)? {
             match (child.kind(), child.body()) {
                 (b"st3d", Some(b)) => found.stereo = spherical::parse_st3d(b),
@@ -300,5 +317,25 @@ mod tests {
         let bodies: Vec<_> = moov.children().iter().filter_map(Node::body).collect();
         assert_eq!(bodies[0], [&[1, 0, 0, 0][..], &[0; 16], &[0xbb; 4]].concat());
         assert_eq!(bodies[1], [&[0, 0, 0, 3][..], &[0; 8], &[0xbb; 4]].concat());
+    }
+
+    #[test]
+    fn boxes_are_added_before_the_zero_that_ends_a_quicktime_sample_entry() {
+        let pasp = frame(b"pasp", &[0, 0, 0, 1, 0, 0, 0, 1]);
+        let mut entry = [&[7; 78][..], &pasp, &[0; 4]].concat();
+
+        add_children(b"vide", &mut entry, frame(b"st3d", &[0; 5]));
+
+        assert_eq!(entry, [&[7; 78][..], &pasp, &frame(b"st3d", &[0; 5]), &[0; 4]].concat());
+    }
+
+    #[test]
+    fn a_last_box_ending_in_zeros_is_not_taken_for_the_terminator() {
+        let btrt = frame(b"btrt", &[0; 12]);
+        let mut entry = [&[7; 78][..], &btrt].concat();
+
+        add_children(b"vide", &mut entry, frame(b"st3d", &[0; 5]));
+
+        assert_eq!(entry, [&[7; 78][..], &btrt, &frame(b"st3d", &[0; 5])].concat());
     }
 }
