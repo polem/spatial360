@@ -1,8 +1,6 @@
 //! Plays the spatial audio on headphones, turned toward the listening direction.
 
-use std::io::Read;
 use std::path::Path;
-use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
@@ -10,7 +8,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use spatial360_domain::{Binaural, Layout, PREVIEW_CHANNELS};
-use spatial360_ffmpeg::preview;
+use spatial360_engine::preview;
+use spatial360_ffmpeg::Ffmpeg;
 
 /// Frames per block handed to the device; four blocks queued keep direction changes under 100 ms.
 const BLOCK: usize = 1024;
@@ -18,7 +17,6 @@ const BLOCK: usize = 1024;
 pub struct Player {
     yaw: Arc<AtomicU32>,
     finished: Arc<AtomicBool>,
-    ffmpeg: Child,
     _stream: Stream,
 }
 
@@ -27,20 +25,26 @@ impl Player {
         let device = cpal::default_host().default_output_device().ok_or("No audio output device")?;
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let config: StreamConfig = supported.config();
-        let mut ffmpeg = preview(spatial, layout, head_locked, config.sample_rate).map_err(|e| e.to_string())?;
-        let mut stdout = ffmpeg.stdout.take().expect("preview pipes stdout");
+        let mut audio = preview(&Ffmpeg, spatial, layout, head_locked, config.sample_rate).map_err(|e| e.to_string())?;
         let yaw = Arc::new(AtomicU32::new(yaw.to_bits()));
         let (blocks, queue) = sync_channel(4);
         let direction = yaw.clone();
         std::thread::spawn(move || {
             let mut binaural = Binaural::default();
-            let mut bytes = vec![0; BLOCK * PREVIEW_CHANNELS * 4];
-            while stdout.read_exact(&mut bytes).is_ok() {
-                let frames: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-                let mut stereo = Vec::with_capacity(BLOCK * 2);
-                binaural.render(&frames, f32::from_bits(direction.load(Ordering::Relaxed)), &mut stereo);
-                if blocks.send(stereo).is_err() {
-                    break;
+            let mut frames = Vec::new();
+            loop {
+                let more = audio.next(&mut frames).unwrap_or(false);
+                let whole = if more { frames.len() / (BLOCK * PREVIEW_CHANNELS) * BLOCK * PREVIEW_CHANNELS } else { frames.len() };
+                for block in frames[..whole].chunks(BLOCK * PREVIEW_CHANNELS) {
+                    let mut stereo = Vec::with_capacity(BLOCK * 2);
+                    binaural.render(block, f32::from_bits(direction.load(Ordering::Relaxed)), &mut stereo);
+                    if blocks.send(stereo).is_err() {
+                        return;
+                    }
+                }
+                frames.drain(..whole);
+                if !more {
+                    return;
                 }
             }
         });
@@ -52,15 +56,10 @@ impl Player {
             SampleFormat::U16 => output::<u16>(&device, &config, queue, finished.clone()),
             other => Err(format!("Unsupported audio output format {other}")),
         };
-        let stream = match stream {
-            Ok(stream) => stream,
-            Err(e) => {
-                ffmpeg.kill().ok();
-                return Err(e);
-            }
-        };
+        // On failure the queue is dropped with the stream, which ends the decoding thread.
+        let stream = stream?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Self { yaw, finished, ffmpeg, _stream: stream })
+        Ok(Self { yaw, finished, _stream: stream })
     }
 
     /// Degrees to the left of straight ahead.
@@ -70,13 +69,6 @@ impl Player {
 
     pub fn finished(&self) -> bool {
         self.finished.load(Ordering::Relaxed)
-    }
-}
-
-impl Drop for Player {
-    fn drop(&mut self) {
-        self.ffmpeg.kill().ok();
-        self.ffmpeg.wait().ok();
     }
 }
 

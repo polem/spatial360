@@ -132,20 +132,44 @@ export async function cancel() {
   await loaded
 }
 
+/** Decodes `path`'s audio to interleaved f32 in memory. */
+async function decode(path: string): Promise<Float32Array> {
+  const raw = `/decoded-${next++}.f32`
+  const code = await ffmpeg.exec(core.decodeArgs(path, raw))
+  if (code !== 0) throw new Error(`ffmpeg could not decode ${path} (code ${code})`)
+  const bytes = (await ffmpeg.readFile(raw)) as Uint8Array<ArrayBuffer>
+  await ffmpeg.deleteFile(raw)
+  return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)
+}
+
 export async function encode(job: JobSpec, layout: string, onProgress: (fraction: number) => void): Promise<Blob> {
   await loaded
   const output = `/${job.output}`
   const spec = JSON.stringify({ ...job, output })
+  const spatialProbe = await probe(job.spatial)
+  const headLockedProbe = job.headLocked ? await probe(job.headLocked) : null
+  if (spatialProbe === null || (job.headLocked && headLockedProbe === null)) throw new Error('an input cannot be read')
+  const pcm = core.render(
+    spec,
+    layout,
+    await decode(job.spatial),
+    spatialProbe,
+    job.headLocked ? await decode(job.headLocked) : undefined,
+    headLockedProbe ?? undefined,
+  )
+  const audio = `/audio-${next++}.s24`
+  await ffmpeg.writeFile(audio, pcm)
   const progress = ({ progress }: { progress: number }) => onProgress(Math.min(Math.max(progress, 0), 1))
   ffmpeg.on('progress', progress)
   try {
-    const code = await ffmpeg.exec(core.ffmpegArgs(spec, layout))
+    const code = await ffmpeg.exec(core.muxArgs(spec, audio))
     if (code !== 0) {
       await ffmpeg.deleteFile(output).catch(() => {})
       throw new Error(`ffmpeg stopped with code ${code}`)
     }
   } finally {
     ffmpeg.off('progress', progress)
+    await ffmpeg.deleteFile(audio).catch(() => {})
   }
   const probed = await probe(output)
   const bytes = (await ffmpeg.readFile(output)) as Uint8Array<ArrayBuffer>

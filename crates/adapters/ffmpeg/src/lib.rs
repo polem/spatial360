@@ -1,20 +1,74 @@
 //! Source and sink over the ffmpeg and ffprobe processes.
 
-mod encode;
+mod pipe;
 mod probe;
 mod tools;
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::Path;
 
-use spatial360_domain::{Error, Sorted, sort_probed};
+use spatial360_domain::{AudioIn, AudioOut, Container, Error, Media, Mux, Result, SAMPLE_RATE, Sink, Source};
 
-pub use encode::{check, encode, ffmpeg_args, inject, inspect, preview};
-pub use probe::{FFPROBE_ARGS, describe, media_from_json, probe};
+pub use probe::{FFPROBE_ARGS, media_from_json};
 pub use tools::{set_tool_dir, tool_dir, tools_bundled};
 
-/// Places dropped files by content; see `sort_probed`.
-pub fn sort_inputs(paths: &[PathBuf]) -> Sorted {
-    sort_probed(paths.iter().map(|path| (path.clone(), probe(path).ok())))
+/// Reads with ffprobe, decodes and writes with ffmpeg.
+pub struct Ffmpeg;
+
+impl Source for Ffmpeg {
+    fn probe(&self, path: &Path) -> Result<Media> {
+        probe::probe(path)
+    }
+
+    fn audio(&self, path: &Path) -> Result<Box<dyn AudioIn>> {
+        let audio = probe::probe(path)?.audio.ok_or_else(|| Error::Unsupported("no audio stream".into()))?;
+        let (Some(channels), Some(rate)) = (audio.channels, audio.sample_rate) else {
+            return Err(Error::Unsupported("audio stream without channel count or sample rate".into()));
+        };
+        Ok(Box::new(pipe::Decoder::spawn(&decode_args(path, Path::new("pipe:1")), channels as usize, rate)?))
+    }
+}
+
+impl Sink for Ffmpeg {
+    fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>> {
+        Ok(Box::new(pipe::Muxer::spawn(&mux_args(mux, Path::new("pipe:0")))?))
+    }
+}
+
+/// ffmpeg arguments that decode the first audio stream of `input` to raw interleaved f32 at `output`.
+pub fn decode_args(input: &Path, output: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-i"].map(OsString::from).into();
+    args.push(input.into());
+    args.extend(["-map", "0:a:0", "-f", "f32le", "-c:a", "pcm_f32le", "-y"].map(OsString::from));
+    args.push(output.into());
+    args
+}
+
+/// ffmpeg arguments that write `mux` from raw 24-bit little-endian PCM read at `audio`.
+pub fn mux_args(mux: &Mux, audio: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"].map(OsString::from).into();
+    if let Some(video) = mux.video {
+        args.extend(["-i".into(), video.into()]);
+    }
+    let rate = SAMPLE_RATE.to_string();
+    let layout = format!("{}c", mux.channels);
+    args.extend(["-f", "s24le", "-ar", &rate, "-ch_layout", &layout, "-i"].map(OsString::from));
+    args.push(audio.into());
+    let audio_input = usize::from(mux.video.is_some());
+    if mux.video.is_some() {
+        args.extend(["-map", "0:v:0", "-c:v", "copy"].map(OsString::from));
+    }
+    args.extend(["-map".into(), format!("{audio_input}:a:0").into()]);
+    args.extend(["-c:a", "pcm_s24le", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-f"].map(OsString::from));
+    args.push(match mux.container {
+        Container::Mov => "mov".into(),
+        Container::Wav => "wav".into(),
+    });
+    if mux.container == Container::Wav {
+        args.extend(["-rf64", "auto"].map(OsString::from));
+    }
+    args.push(mux.output.into());
+    args
 }
 
 fn spawn_error(tool: &'static str, source: std::io::Error) -> Error {

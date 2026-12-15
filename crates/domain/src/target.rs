@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use crate::dsp::{ChannelMap, IDENTITY};
 use crate::layout::Layout;
+use crate::ports::Container;
 use crate::parse_id;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,11 +73,18 @@ impl Target {
         }
     }
 
-    /// ffmpeg `pan` filter turning first-order ambiX into this target's channel layout.
-    pub fn output_pan(self) -> Option<&'static str> {
+    /// This target's channels from first-order ambiX.
+    pub(crate) fn output_map(self) -> ChannelMap {
         match self {
-            Target::YouTube => None,
-            Target::BFormat(layout) => layout.foa_to_self_pan(),
+            Target::YouTube => IDENTITY,
+            Target::BFormat(layout) => layout.foa_to_self_map(),
+        }
+    }
+
+    pub fn container(self) -> Container {
+        match self {
+            Target::YouTube => Container::Mov,
+            Target::BFormat(_) => Container::Wav,
         }
     }
 }

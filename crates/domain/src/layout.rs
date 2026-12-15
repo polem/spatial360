@@ -1,4 +1,7 @@
+use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
 use std::str::FromStr;
+
+use crate::dsp::{ChannelMap, IDENTITY};
 
 use crate::parse_id;
 
@@ -27,20 +30,20 @@ impl Layout {
         [Layout::AmbiX1, Layout::AmbiX2, Layout::AmbiX3].into_iter().find(|l| l.channels() == channels)
     }
 
-    /// ffmpeg `pan` filter producing first-order ambiX (ACN/SN3D).
-    pub fn foa_pan(self) -> &'static str {
+    /// First-order ambiX (ACN/SN3D) from this layout.
+    pub(crate) fn foa_map(self) -> ChannelMap {
         match self {
-            Layout::AmbiX1 | Layout::AmbiX2 | Layout::AmbiX3 => "pan=4c|c0=c0|c1=c1|c2=c2|c3=c3",
+            Layout::AmbiX1 | Layout::AmbiX2 | Layout::AmbiX3 => IDENTITY,
             // FuMa starts W X Y Z with W at -3 dB at every order; ACN order is W Y Z X.
-            Layout::FuMa1 | Layout::FuMa2 => "pan=4c|c0=1.414214*c0|c1=c2|c2=c3|c3=c1",
+            Layout::FuMa1 | Layout::FuMa2 => [(0, SQRT_2), (2, 1.0), (3, 1.0), (1, 1.0)],
         }
     }
 
-    /// Inverse of `foa_pan`: first-order ambiX to this layout's first four channels.
-    pub fn foa_to_self_pan(self) -> Option<&'static str> {
+    /// Inverse of `foa_map`: first-order ambiX to this layout's first four channels.
+    pub(crate) fn foa_to_self_map(self) -> ChannelMap {
         match self {
-            Layout::AmbiX1 | Layout::AmbiX2 | Layout::AmbiX3 => None,
-            Layout::FuMa1 | Layout::FuMa2 => Some("pan=4c|c0=0.707107*c0|c1=c3|c2=c1|c3=c2"),
+            Layout::AmbiX1 | Layout::AmbiX2 | Layout::AmbiX3 => IDENTITY,
+            Layout::FuMa1 | Layout::FuMa2 => [(0, FRAC_1_SQRT_2), (3, 1.0), (1, 1.0), (2, 1.0)],
         }
     }
 

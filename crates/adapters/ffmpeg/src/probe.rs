@@ -4,7 +4,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
 use serde::Deserialize;
-use spatial360_domain::{Error, Media, Result, Stream, summary};
+use spatial360_domain::{Error, Media, Result, Stream};
 
 use crate::tools::tool;
 use crate::{spawn_error, tool_error};
@@ -87,6 +87,3 @@ pub fn media_from_json(json: &[u8]) -> Result<Media> {
     }
 }
 
-pub fn describe(path: &Path) -> Result<String> {
-    Ok(summary(&probe(path)?))
-}

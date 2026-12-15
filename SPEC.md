@@ -147,14 +147,17 @@ Hexagonal: a pure domain, two ports, and adapters picked per job.
 crates/
   domain/            layouts, audio DSP, validation, job planning, metadata boxes;
                      no files, processes or threads (clippy's disallowed lists)
+  engine/            the encode use case over a Source and a Sink: probe, validate,
+                     convert, write, inject, verify
   adapters/ffmpeg/   Source and Sink over the ffmpeg and ffprobe processes
   adapters/avf/      Source and Sink over AVFoundation (macOS), scope set by the spike
   cli/ app/ web/     wire the adapters to the domain
 ```
 
-- **Ports:** `Source` probes an input, decodes its audio to f32 and grabs a
-  video frame for the preview. `Sink` writes the codec and container, with the
-  video copied as is.
+- **Ports:** `Source` probes an input and decodes its audio to f32 (a video
+  frame for the preview comes with M4). `Sink` takes 48 kHz 24-bit PCM and
+  writes the codec and container, with the video copied as is. Audio streams
+  through both in chunks, so long HOA recordings never sit in memory.
 - **Domain:** converts the layout, reduces HOA to FOA, rotates the sound field
   and resamples to 48 kHz (`rubato`) on f32 buffers, so a `Sink` only gets
   ambiX PCM. Box injection stays in the domain and is the same for every `Sink`.
@@ -169,7 +172,8 @@ crates/
   stays. Windows and Linux stay on ffmpeg only: Media Foundation has no
   4-channel AAC, no MOV sink and caps HEVC decoding at 4096×2304; Linux has no
   media API besides GStreamer, which adds nothing over ffmpeg.
-- Progress from ffmpeg comes from `-progress pipe:1`.
+- Progress counts the frames written; cancelling drops the sink, which stops
+  its process.
 - Injection: mux with `moov` at the end, then rewrite only `moov`. Chunk
   offsets do not move, so `stco`/`co64` need no patching.
 - Determinism: `-fflags +bitexact`, `-map_metadata -1`, and `plan_injection`

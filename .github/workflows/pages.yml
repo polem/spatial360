@@ -4,7 +4,7 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: [docs/**, web/**, crates/domain/**, crates/adapters/**, crates/web/**, assets/**, Cargo.toml, Cargo.lock, .github/workflows/pages.yml]
+    paths: [docs/**, web/**, crates/domain/**, crates/engine/**, crates/adapters/**, crates/web/**, assets/**, Cargo.toml, Cargo.lock, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:

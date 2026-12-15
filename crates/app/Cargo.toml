@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 spatial360-domain = { path = "../domain" }
+spatial360-engine = { path = "../engine" }
 spatial360-ffmpeg = { path = "../adapters/ffmpeg" }
 gpui = { package = "gpui-pre", version = "=0.3.16" }
 # runtime_shaders: compiles Metal shaders at launch, so building needs no Metal Toolchain.

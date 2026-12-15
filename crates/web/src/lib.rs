@@ -1,5 +1,5 @@
-//! The core's checks and metadata writing for the browser, where ffmpeg.wasm runs the tools.
-//! Probes cross as ffprobe's JSON text, jobs and results as JSON.
+//! The domain's checks, audio conversion and metadata writing for the browser, where ffmpeg.wasm
+//! decodes and muxes. Probes cross as ffprobe's JSON text, jobs and results as JSON.
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -8,10 +8,10 @@ use js_sys::Uint8Array;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use spatial360_domain::{
-    InitialView, Job, LAYOUTS, Layout, Media, STEREO_MODES, TARGETS, Target, check_media, inspect_from, plan_injection, sort_probed,
-    verify_media,
+    AudioIn, Converter, InitialView, Job, LAYOUTS, Layout, Media, Mux, STEREO_MODES, TARGETS, Target, check_media, inspect_from,
+    plan_injection, sort_probed, to_s24, verify_media,
 };
-use spatial360_ffmpeg::{FFPROBE_ARGS, media_from_json};
+use spatial360_ffmpeg::{FFPROBE_ARGS, decode_args, media_from_json, mux_args};
 use wasm_bindgen::prelude::*;
 
 type JsResult<T> = Result<T, JsError>;
@@ -144,11 +144,69 @@ pub fn output_name(job_spec: &str, typed: Option<String>) -> JsResult<Option<Str
     Ok(path.and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())))
 }
 
-#[wasm_bindgen(js_name = ffmpegArgs)]
-pub fn ffmpeg_args(job_spec: &str, layout: &str) -> JsResult<Vec<String>> {
-    let layout = layout.parse::<Layout>().map_err(js_error)?;
+fn strings(args: Vec<std::ffi::OsString>) -> Vec<String> {
+    args.into_iter().map(|a| a.to_string_lossy().into_owned()).collect()
+}
+
+/// ffmpeg arguments that decode `input`'s audio to raw f32 at `output`.
+#[wasm_bindgen(js_name = decodeArgs)]
+pub fn decode(input: &str, output: &str) -> Vec<String> {
+    strings(decode_args(Path::new(input), Path::new(output)))
+}
+
+/// Decoded audio held in memory, handed out in one read.
+struct Decoded {
+    channels: usize,
+    rate: u32,
+    samples: Vec<f32>,
+}
+
+impl Decoded {
+    fn new(samples: Vec<f32>, probe: &str) -> JsResult<Self> {
+        let audio = media(probe)?.audio.ok_or_else(|| JsError::new("no audio stream"))?;
+        let (Some(channels), Some(rate)) = (audio.channels, audio.sample_rate) else { return Err(JsError::new("unknown channels or rate")) };
+        Ok(Self { channels: channels as usize, rate, samples })
+    }
+}
+
+impl AudioIn for Decoded {
+    fn channels(&self) -> usize {
+        self.channels
+    }
+
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn read(&mut self, out: &mut Vec<f32>) -> spatial360_domain::Result<bool> {
+        out.append(&mut self.samples);
+        Ok(!out.is_empty())
+    }
+}
+
+/// The job's audio as raw 24-bit little-endian PCM, from the decoded spatial and head-locked audio.
+#[wasm_bindgen]
+pub fn render(job_spec: &str, layout: &str, spatial: Vec<f32>, spatial_probe: &str, head_locked: Option<Vec<f32>>, head_locked_probe: Option<String>) -> JsResult<Vec<u8>> {
+    let (job, layout) = (job(job_spec)?, layout.parse::<Layout>().map_err(js_error)?);
+    let head_locked: Option<Box<dyn AudioIn>> = match (head_locked, head_locked_probe) {
+        (Some(samples), Some(probe)) => Some(Box::new(Decoded::new(samples, &probe)?)),
+        _ => None,
+    };
+    let mut converter = Converter::for_job(&job, layout, Box::new(Decoded::new(spatial, spatial_probe)?), head_locked)?;
+    let (mut frames, mut bytes) = (Vec::new(), Vec::new());
+    while converter.next(&mut frames)? {
+        bytes.extend(frames.drain(..).flat_map(|s| to_s24(s).to_le_bytes().into_iter().take(3)));
+    }
+    Ok(bytes)
+}
+
+/// ffmpeg arguments that write the job's output from the raw PCM at `audio`.
+#[wasm_bindgen(js_name = muxArgs)]
+pub fn mux(job_spec: &str, audio: &str) -> JsResult<Vec<String>> {
     let job = job(job_spec)?;
-    Ok(spatial360_ffmpeg::ffmpeg_args(&job, layout, &job.output).into_iter().map(|a| a.to_string_lossy().into_owned()).collect())
+    let video = job.video.as_deref().filter(|_| job.target.has_video());
+    let channels = if job.head_locked.is_some() { 6 } else { 4 };
+    Ok(strings(mux_args(&Mux { output: &job.output, video, channels, container: job.target.container() }, Path::new(audio))))
 }
 
 /// Cut the file to `keep` bytes, write `free` over the 4 bytes at `freeAt`, then append `moov`.
