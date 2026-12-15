@@ -66,6 +66,15 @@ The row shows `Straight ahead` when all three are at 0°.
 comes from your files, such as `forest_360.mov`; click **Change…** to pick
 another.
 
+### Listen before you encode
+
+Put on headphones and click **▶** next to the spatial audio. Spatial360 plays
+it as YouTube would, with your head-locked stereo on top. Drag **Facing** to
+turn your head: a sound ahead of you should move to your right ear when you
+face left. If the scene turns the wrong way or sounds inside out, change
+**Input layout** and listen again. Turning only changes what you hear; it does
+not change the file. Changing any setting stops the playback.
+
 ## 4. Fix what the window points out
 
 Spatial360 checks your files as soon as you add them, and shows each problem

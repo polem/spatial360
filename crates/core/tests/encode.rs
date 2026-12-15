@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use spatial360_core::{Error, InitialView, Job, Layout, Role, StereoMode, Target, encode, inspect, sort_inputs};
+use std::io::Read;
+
+use spatial360_core::{Error, InitialView, Job, Layout, PREVIEW_CHANNELS, Role, StereoMode, Target, encode, inspect, preview, sort_inputs};
 
 fn ffmpeg(cmd: &mut Command) {
     let status = cmd.args(["-hide_banner", "-loglevel", "error", "-y"]).status().unwrap();
@@ -259,4 +261,18 @@ fn dropped_files_are_placed_by_content_and_extras_are_reported() {
             (notes, "not an audio or video file".to_string()),
         ]
     );
+}
+
+#[test]
+fn the_preview_streams_fuma_as_acn_with_head_locked_stereo_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let spatial = tones(dir.path(), "fuma.wav", &[200, 300, 400, 500]);
+    let head_locked = tones(dir.path(), "voice.wav", &[600, 700]);
+    let mut child = preview(&spatial, Some(Layout::FuMa1), Some(&head_locked), 48_000).unwrap();
+    let mut bytes = Vec::new();
+    child.stdout.take().unwrap().read_to_end(&mut bytes).unwrap();
+    assert!(child.wait().unwrap().success());
+    let samples: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let channels: Vec<Vec<f32>> = (0..PREVIEW_CHANNELS).map(|c| samples.iter().skip(c).step_by(PREVIEW_CHANNELS).copied().collect()).collect();
+    assert_eq!(dominant(&channels, &[200, 300, 400, 500, 600, 700]), [200, 400, 500, 300, 600, 700]);
 }

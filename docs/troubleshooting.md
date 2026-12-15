@@ -14,7 +14,8 @@ that holds both `ffmpeg` and `ffprobe`.
 ## The sound turns the wrong way on YouTube
 
 The input layout is probably wrong. A 4-channel FuMa file read as ambiX swaps
-its directions. Set **Input layout** to the FuMa layout and encode again.
+its directions. Set **Input layout** to the FuMa layout, check it by listening
+(see [Listen before you encode](guide.md#listen-before-you-encode)) and encode again.
 
 ## YouTube plays plain stereo
 

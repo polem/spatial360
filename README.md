@@ -37,6 +37,8 @@ Pick an output format first; the sections it does not use collapse to one line.
 - **Video:** monoscopic, top-bottom or left-right equirectangular. It is never
   re-encoded.
 - **Initial view:** yaw, pitch and roll.
+- **Listen first:** play the spatial audio on headphones and turn your head with
+  a slider, to catch a wrong input layout before encoding.
 - **Live validation:** the app checks channel count against the layout,
   audio/video durations and frame aspect before encoding, and shows each problem
   under the input it concerns.
@@ -127,4 +129,7 @@ The design notes and roadmap are in [SPEC.md](SPEC.md).
 
 MIT. The bundled ffmpeg builds, and ffmpeg.wasm in the web app, are distributed
 under the GPL; their source is at <https://ffmpeg.org> and
-<https://github.com/ffmpegwasm/ffmpeg.wasm>.
+<https://github.com/ffmpegwasm/ffmpeg.wasm>. The headphone filters in
+`crates/core/hrir` come from [Omnitone](https://github.com/GoogleChrome/omnitone)
+and are derived from the SADIE binaural measurements, Copyright (c) 2017
+University of York, under the Apache License 2.0 (`crates/core/hrir/LICENSE`).

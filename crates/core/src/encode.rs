@@ -96,6 +96,30 @@ impl Job {
     }
 }
 
+/// Streams `spatial` as preview frames (see `PREVIEW_CHANNELS`): interleaved f32 at `rate` on the child's stdout.
+/// `layout` is detected from the channel count when `None`.
+pub fn preview(spatial: &Path, layout: Option<Layout>, head_locked: Option<&Path>, rate: u32) -> Result<std::process::Child> {
+    let layout = match layout {
+        Some(layout) => layout,
+        None => probe(spatial)?
+            .audio()
+            .and_then(|audio| Layout::detect(audio.channels?))
+            .ok_or_else(|| Error::Unsupported("spatial audio needs 4, 9 or 16 channels".into()))?,
+    };
+    let chain = format!("aresample={rate},{}", layout.foa_pan());
+    let filter = match head_locked {
+        Some(_) => format!("[0:a]{chain}[s];[1:a]aresample={rate},aformat=channel_layouts=stereo[h];[s][h]amerge=inputs=2,pan=6c|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4|c5=c5[a]"),
+        None => format!("[0:a]{chain},pan=6c|c0=c0|c1=c1|c2=c2|c3=c3[a]"),
+    };
+    let mut cmd = tool("ffmpeg");
+    cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-i"]).arg(spatial);
+    if let Some(head_locked) = head_locked {
+        cmd.arg("-i").arg(head_locked);
+    }
+    cmd.args(["-filter_complex", &filter, "-map", "[a]", "-f", "f32le", "-"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.spawn().map_err(|e| spawn_error("ffmpeg", e))
+}
+
 pub struct Check {
     pub layout: Option<Layout>,
     /// An input is not at 48 kHz and will be resampled.

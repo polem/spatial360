@@ -1,3 +1,4 @@
+mod binaural;
 mod encode;
 mod isobmff;
 mod layout;
@@ -8,7 +9,8 @@ mod target;
 mod tools;
 mod validate;
 
-pub use encode::{Check, Job, Progress, Report, check, check_media, encode, verify_media};
+pub use binaural::{Binaural, PREVIEW_CHANNELS};
+pub use encode::{Check, Job, Progress, Report, check, check_media, encode, preview, verify_media};
 pub use probe::{FFPROBE_ARGS, Media, describe, summary};
 pub use isobmff::{Inspection, Rewrite, inspect, inspect_from, plan_injection};
 pub use layout::{LAYOUTS, Layout};

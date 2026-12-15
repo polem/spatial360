@@ -18,6 +18,7 @@ use spatial360_core::{
 actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, CheckForUpdates, Quit]);
 
 mod illustration;
+mod player;
 mod update;
 
 const YOUTUBE_HELP: &str = "https://polem.github.io/spatial360/guide.html#upload-to-youtube";
@@ -250,6 +251,9 @@ pub struct EncoderWindow {
     /// Looked up when the window opens and when the user picks a folder, not on every frame.
     tool_dir: Option<PathBuf>,
     update: Option<update::Release>,
+    player: Option<player::Player>,
+    /// Degrees to the right of straight ahead, for listening on headphones.
+    direction: Entity<SliderState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -273,6 +277,7 @@ impl EncoderWindow {
         let layout = choice(["Automatic"].into_iter().chain(LAYOUTS.map(|l| l.name())), window, cx);
         let stereo = choice(STEREO_MODES.map(StereoMode::label), window, cx);
         let (yaw, pitch, roll) = (angle_slider(cx, 180.), angle_slider(cx, 90.), angle_slider(cx, 180.));
+        let direction = angle_slider(cx, 180.);
         let mut subscriptions: Vec<_> = [&target, &layout, &stereo]
             .into_iter()
             .map(|c| cx.subscribe_in(&c.state, window, |this, _, _: &SelectEvent<Vec<SharedString>>, _, cx| this.recheck(cx)))
@@ -285,6 +290,13 @@ impl EncoderWindow {
                 cx.notify();
             }));
         }
+        subscriptions.push(cx.subscribe(&direction, |this, _, event: &SliderEvent, cx| {
+            let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+            if let Some(player) = &this.player {
+                player.turn(-value.end());
+            }
+            cx.notify();
+        }));
         subscriptions.push(cx.observe_window_appearance(window, |_, window, cx| {
             if cx.global::<FollowSystem>().0 {
                 Theme::sync_system_appearance(Some(window), cx);
@@ -313,6 +325,8 @@ impl EncoderWindow {
             notice: None,
             tool_dir: tool_dir(),
             update: None,
+            player: None,
+            direction,
             _subscriptions: subscriptions,
         }
     }
@@ -360,6 +374,62 @@ impl EncoderWindow {
             .ok();
         })
         .detach();
+    }
+
+    fn listen(&mut self, cx: &mut Context<Self>) {
+        if self.player.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let Some(spatial) = &self.spatial else { return };
+        let target = self.selected_target(cx);
+        let layout = selected(&self.layout, cx).checked_sub(1).map(|i| LAYOUTS[i]);
+        let head_locked = self.head_locked.as_ref().filter(|_| target.has_video()).map(|s| s.path.as_path());
+        let yaw = -self.direction.read(cx).value().end();
+        match player::Player::start(&spatial.path, layout, head_locked, yaw) {
+            Ok(player) => self.player = Some(player),
+            Err(e) => self.notice = Some(format!("Cannot play the spatial audio: {e}")),
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                let playing = this.update(cx, |this, cx| {
+                    if this.player.as_ref().is_some_and(player::Player::finished) {
+                        this.player = None;
+                        cx.notify();
+                    }
+                    this.player.is_some()
+                });
+                if !matches!(playing, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn render_listening(&self, look: Look, palette: &Palette, cx: &App) -> Option<impl IntoElement> {
+        self.player.as_ref()?;
+        let degrees = self.direction.read(cx).value().end();
+        let shown = match degrees.round() as i32 {
+            0 => "Ahead".to_string(),
+            d if d < 0 => format!("{}° left", -d),
+            d => format!("{d}° right"),
+        };
+        Some(
+            v_flex()
+                .child(
+                    h_flex()
+                        .min_h(px(36.))
+                        .px_3()
+                        .gap_3()
+                        .child(div().flex_1().child("Facing"))
+                        .child(div().w(px(220.)).child(Slider::new(&self.direction)))
+                        .child(div().w(px(64.)).text_right().text_size(look.caption_size()).child(shown)),
+                )
+                .child(caption("Use headphones. Turning here only changes what you hear, not the file.".into(), palette.muted, look)),
+        )
     }
 
     fn dismiss_update(&mut self, cx: &mut Context<Self>) {
@@ -474,6 +544,7 @@ impl EncoderWindow {
     }
 
     fn recheck(&mut self, cx: &mut Context<Self>) {
+        self.player = None;
         self.check_generation += 1;
         let generation = self.check_generation;
         let Some(job) = self.job(cx) else {
@@ -512,6 +583,7 @@ impl EncoderWindow {
                 (job.output, size)
             })
         });
+        self.player = None;
         self.encoding = Some(Encoding { progress: Progress::Probe, cancel });
         self.outcome = None;
         self.notice = None;
@@ -703,6 +775,18 @@ impl EncoderWindow {
             .py_1p5()
             .gap_3()
             .child(titled(title, subtitle, subtitle_color, look))
+            .when(kind == SlotKind::Spatial && slot.is_some_and(|s| matches!(s.summary, Some(Ok(_)))), |row| {
+                let playing = self.player.is_some();
+                row.child(
+                    Button::new("listen")
+                        .label(if playing { "■" } else { "▶" })
+                        .ghost()
+                        .xsmall()
+                        .tooltip(if playing { "Stop" } else { "Listen on headphones" })
+                        .disabled(locked)
+                        .on_click(cx.listener(|this, _, _, cx| this.listen(cx))),
+                )
+            })
             .when(slot.is_some(), |row| {
                 row.child(
                     Button::new((id, 1usize))
@@ -721,7 +805,10 @@ impl EncoderWindow {
                     .disabled(locked)
                     .on_click(cx.listener(move |this, _, _, cx| this.browse(kind, cx))),
             );
-        v_flex().child(row).child(self.issues(kind.field(), look, palette))
+        v_flex()
+            .child(row)
+            .when(kind == SlotKind::Spatial, |file| file.children(self.render_listening(look, palette, cx)))
+            .child(self.issues(kind.field(), look, palette))
     }
 
     #[cfg(any(target_os = "macos", windows))]
