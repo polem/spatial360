@@ -163,9 +163,12 @@ crates/
   ambiX PCM. Box injection stays in the domain and is the same for every `Sink`.
 - **Choice:** each adapter declares the jobs it can do (`Source::supports` by
   path, `Sink::supports` by `Mux`), decided before running; `Prefer(native,
-  ffmpeg)` uses the native one when it covers the job, ffmpeg otherwise. The
+  ffmpeg)` uses the native one when it covers the job, ffmpeg otherwise; a
+  source that claims a file it then cannot open falls back to ffmpeg. The
   CLI's `--backend auto|ffmpeg|native` forces one for debugging. The web app
-  offers only what its adapters cover.
+  offers only what its adapters cover: it decodes each input whole with
+  ffmpeg.wasm, converts a second at a time in wasm, then muxes, so very long
+  HOA files can exhaust the tab's memory.
 - **Per OS:** ffmpeg everywhere. On macOS, AVFoundation probes and decodes
   `.wav`, `.aif(f)`, `.caf`, `.mov`, `.mp4`, `.m4v`, `.m4a` (not `.wave`,
   `.bwf`, `.rf64`: AVURLAsset picks the format by extension and finds no track),
