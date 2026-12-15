@@ -162,7 +162,7 @@ crates/
   when it covers the job, ffmpeg otherwise. The CLI's `--backend ffmpeg|native`
   forces one for debugging. The web app offers only what its adapters cover.
 - **Per OS:** ffmpeg everywhere. AVFoundation on macOS for the jobs the spike
-  validates. Windows and Linux stay on ffmpeg only: Media Foundation has no
+  validated (§9). Windows and Linux stay on ffmpeg only: Media Foundation has no
   4-channel AAC, no MOV sink and caps HEVC decoding at 4096×2304; Linux has no
   media API besides GStreamer, which adds nothing over ffmpeg.
 - Progress from ffmpeg comes from `-progress pipe:1`.
@@ -236,5 +236,19 @@ Next, in order, one release each:
   the V1 RFC only shows a −180…180 diagram. We write V1 heading = V2 yaw
   until a player test says otherwise. The YouTube check reads V2 when both are
   present, so it settles the V2 sign only; V1 stays unverified.
+- AVFoundation spike (macOS 26.7; builds against a macOS 12 target, runtime on
+  12 untested):
+
+  | Job | Result |
+  |---|---|
+  | AVAssetWriter MOV: 4/6 ch 24-bit LPCM (`HOA_ACN_SN3D\|4`, `DiscreteInOrder\|6`) with H.264, HEVC or ProRes passthrough | Works: PCM and video packets byte-identical; `moov` last by default; `plan_injection` and `inspect` work unchanged |
+  | Dates | `mvhd`/`tkhd`/`mdhd` creation and modification times change each second; no API to set them |
+  | 4 ch AAC (AudioToolbox) | Encoder offers no HOA or discrete layout, only quad; with a quad label order survives and 512 kb/s needs constant-bitrate mode |
+  | Frame (AVAssetImageGenerator) | ProRes and 8K HEVC work, colour-managed; DNxHR fails |
+  | 16 ch and RF64 WAV to f32 | Works, all channels exact |
+
+  Never set `shouldOptimizeForNetworkUse`: it puts `moov` first and writes the
+  movie twice. An invalid layout raises an `NSException`, which aborts a Rust
+  caller unless caught.
 - Apple spatial (APAC) target for Vision Pro and iPhone: to weigh after the
   macOS spike, once we know whether AVAssetWriter encodes it from FOA.
