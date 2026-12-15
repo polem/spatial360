@@ -223,7 +223,7 @@ mod tests {
     use super::*;
 
     /// Decoded audio held in memory, read a chunk at a time.
-    pub struct InMemory {
+    struct InMemory {
         channels: usize,
         rate: u32,
         samples: Vec<f32>,
@@ -231,7 +231,7 @@ mod tests {
     }
 
     impl InMemory {
-        pub fn new(channels: usize, rate: u32, samples: Vec<f32>) -> Self {
+        fn new(channels: usize, rate: u32, samples: Vec<f32>) -> Self {
             Self { channels, rate, samples, at: 0 }
         }
     }

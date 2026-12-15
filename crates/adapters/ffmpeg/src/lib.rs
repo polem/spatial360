@@ -52,6 +52,15 @@ fn decode_args(input: &Path, output: &Path) -> Vec<OsString> {
     args
 }
 
+/// ffmpeg arguments that turn `input`'s first audio stream into a float WAV at `output`.
+pub fn to_wav_args(input: &Path, output: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-y", "-i"].map(OsString::from).into();
+    args.push(input.into());
+    args.extend(["-map", "0:a:0", "-c:a", "pcm_f32le", "-f", "wav"].map(OsString::from));
+    args.push(output.into());
+    args
+}
+
 /// ffmpeg arguments that write `mux` from raw 24-bit little-endian PCM read at `audio`.
 pub fn mux_args(mux: &Mux, audio: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"].map(OsString::from).into();

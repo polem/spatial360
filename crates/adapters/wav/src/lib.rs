@@ -44,8 +44,8 @@ impl Sink for Wav {
 }
 
 /// What the header of the WAV that `input` holds says.
-pub fn media(mut input: impl Read) -> Result<Media> {
-    let format = Format::read(&mut input)?;
+pub fn media(mut input: impl Read + Seek) -> Result<Media> {
+    let format = Format::read_seekable(&mut input)?;
     let audio = Stream {
         channels: Some(format.channels as u32),
         sample_rate: Some(format.rate),
@@ -57,8 +57,8 @@ pub fn media(mut input: impl Read) -> Result<Media> {
 }
 
 /// Decodes the WAV that `input` holds, a chunk per read.
-pub fn decoder<R: Read + Send + 'static>(mut input: R) -> Result<Box<dyn AudioIn>> {
-    let format = Format::read(&mut input)?;
+pub fn decoder<R: Read + Seek + Send + 'static>(mut input: R) -> Result<Box<dyn AudioIn>> {
+    let format = Format::read_seekable(&mut input)?;
     Ok(Box::new(Reader { left: format.data_len, bytes: vec![0; CHUNK * format.frame_len()], format, input }))
 }
 
@@ -81,6 +81,16 @@ struct Format {
 }
 
 impl Format {
+    /// Reads the header and leaves `input` at the start of the sample data, which ends with the input
+    /// whatever the header claims.
+    fn read_seekable(input: &mut (impl Read + Seek)) -> Result<Self> {
+        let format = Self::read(input)?;
+        let start = input.stream_position()?;
+        let left = input.seek(SeekFrom::End(0))? - start;
+        input.seek(SeekFrom::Start(start))?;
+        Ok(Self { data_len: format.data_len.min(left), ..format })
+    }
+
     /// Reads the header up to the start of the sample data.
     fn read(file: &mut impl Read) -> Result<Self> {
         let mut riff = [0u8; 12];
@@ -97,24 +107,32 @@ impl Format {
             let size = u64::from(u32::from_le_bytes(head[4..8].try_into().unwrap()));
             match &head[0..4] {
                 b"data" => {
-                    let (channels, rate, sample) = format.ok_or_else(|| unsupported("data before fmt"))?;
-                    let data_len = if rf64 { ds64_data.ok_or_else(|| unsupported("RF64 without ds64"))? } else { size };
-                    return Ok(Self { channels, rate, sample, data_len });
+                    let format: Self = format.ok_or_else(|| unsupported("data before fmt"))?;
+                    let data_len = match (rf64, size) {
+                        (true, _) => ds64_data.ok_or_else(|| unsupported("RF64 without ds64"))?,
+                        // Left by a recorder that streamed or stopped before writing the size.
+                        (false, 0 | 0xffff_ffff) => u64::MAX,
+                        (false, size) => size,
+                    };
+                    return Ok(Self { data_len, ..format });
                 }
-                kind => {
-                    let mut body = vec![0u8; size as usize + (size % 2) as usize];
+                kind @ (b"fmt " | b"ds64") if size <= 1024 => {
+                    let mut body = vec![0u8; (size + size % 2) as usize];
                     file.read_exact(&mut body)?;
                     match kind {
                         b"fmt " => format = Some(Self::parse_fmt(&body)?),
-                        b"ds64" if body.len() >= 16 => ds64_data = Some(u64::from_le_bytes(body[8..16].try_into().unwrap())),
+                        _ if body.len() >= 16 => ds64_data = Some(u64::from_le_bytes(body[8..16].try_into().unwrap())),
                         _ => {}
                     }
+                }
+                _ => {
+                    std::io::copy(&mut file.by_ref().take(size + size % 2), &mut std::io::sink())?;
                 }
             }
         }
     }
 
-    fn parse_fmt(body: &[u8]) -> Result<(usize, u32, Sample)> {
+    fn parse_fmt(body: &[u8]) -> Result<Self> {
         let field = |at: usize| body.get(at..at + 2).map(|b| u16::from_le_bytes(b.try_into().unwrap()));
         let (Some(tag), Some(channels), Some(bits)) = (field(0), field(2), field(14)) else { return Err(unsupported("short fmt chunk")) };
         let rate = u32::from_le_bytes(body.get(4..8).ok_or_else(|| unsupported("short fmt chunk"))?.try_into().unwrap());
@@ -128,7 +146,7 @@ impl Format {
         if channels == 0 || rate == 0 {
             return Err(unsupported("no channels or no sample rate"));
         }
-        Ok((usize::from(channels), rate, sample))
+        Ok(Self { channels: usize::from(channels), rate, sample, data_len: 0 })
     }
 
     fn sample_len(&self) -> usize {
@@ -266,6 +284,17 @@ mod tests {
 
         assert_eq!((&h[0..4], &h[12..16]), (&b"RF64"[..], &b"ds64"[..]));
         assert_eq!(Format::read(&mut &h[..]).unwrap(), Format { channels: 4, rate: 48_000, sample: Sample::Int(24), data_len });
+    }
+
+    #[test]
+    fn a_data_size_left_unwritten_means_the_rest_of_the_file() {
+        let mut file = header(4, 0);
+        file[100..104].copy_from_slice(&u32::MAX.to_le_bytes());
+        file.extend_from_slice(&[0; 2 * 12]);
+
+        let audio = media(std::io::Cursor::new(file)).unwrap().audio.unwrap();
+
+        assert_eq!(audio.duration, Some(2.0 / 48_000.0));
     }
 
     #[test]

@@ -23,7 +23,7 @@ the spatial metadata of a MOV.
 | `--video-layout` | `mono` (default), `top-bottom`, `left-right` |
 | `--yaw`, `--pitch`, `--roll` | Initial view, in degrees |
 | `-o` | Output file. Named after the inputs when left out: `<video>_360.mov`, `<spatial>_fuma.wav`… |
-| `--backend` | WAV is always read and written in process. For video and other formats: `auto` (default: AVFoundation on macOS when it covers the job, else ffmpeg), `ffmpeg`, `native` (never runs ffmpeg: AVFoundation on macOS) |
+| `--backend` | WAV is always read and written in process. For video and other formats: `auto` (default: AVFoundation on macOS when it covers the job, else ffmpeg), `ffmpeg`, `native` (never runs ffmpeg; macOS only) |
 | `--ffmpeg-dir` | Folder holding `ffmpeg` and `ffprobe`, searched first |
 
 Run `spatial360-cli --help` or `spatial360-cli encode --help` for the full list.

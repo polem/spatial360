@@ -11,7 +11,7 @@ use spatial360_domain::{
     Converter, InitialView, Job, LAYOUTS, Layout, Media, STEREO_MODES, TARGETS, Target, check_media, inspect_from,
     SAMPLE_RATE, plan_injection, sort_probed, pack_s24, verify_media,
 };
-use spatial360_ffmpeg::{FFPROBE_ARGS, media_from_json, mux_args};
+use spatial360_ffmpeg::{FFPROBE_ARGS, media_from_json, mux_args, to_wav_args};
 use wasm_bindgen::prelude::*;
 
 type JsResult<T> = Result<T, JsError>;
@@ -150,8 +150,8 @@ fn strings(args: Vec<std::ffi::OsString>) -> Vec<String> {
 
 /// ffmpeg arguments that turn `input`'s audio into a float WAV at `output`, for inputs that are not WAV.
 #[wasm_bindgen(js_name = toWavArgs)]
-pub fn to_wav_args(input: &str, output: &str) -> Vec<String> {
-    ["-hide_banner", "-nostdin", "-y", "-i", input, "-map", "0:a:0", "-c:a", "pcm_f32le", "-f", "wav", output].map(String::from).into()
+pub fn to_wav(input: &str, output: &str) -> Vec<String> {
+    strings(to_wav_args(Path::new(input), Path::new(output)))
 }
 
 /// The job's audio, from its inputs' WAV bytes, as raw 24-bit little-endian PCM about a second per
@@ -171,7 +171,7 @@ impl Renderer {
     #[wasm_bindgen(constructor)]
     pub fn new(job_spec: &str, layout: &str, spatial: Vec<u8>, head_locked: Option<Vec<u8>>) -> JsResult<Renderer> {
         let (job, layout) = (job(job_spec)?, layout.parse::<Layout>().map_err(js_error)?);
-        let duration = spatial360_wav::media(&spatial[..])?.audio.and_then(|a| a.duration).unwrap_or_default();
+        let duration = spatial360_wav::media(Cursor::new(&spatial))?.audio.and_then(|a| a.duration).unwrap_or_default();
         let head_locked = head_locked.map(|bytes| spatial360_wav::decoder(Cursor::new(bytes))).transpose()?;
         let converter = Converter::for_job(&job, layout, spatial360_wav::decoder(Cursor::new(spatial))?, head_locked)?;
         let total = duration * f64::from(SAMPLE_RATE);
@@ -189,6 +189,11 @@ impl Renderer {
         self.done += (self.frames.len() / self.channels) as u64;
         self.frames.clear();
         Ok(Some(pcm))
+    }
+
+    #[wasm_bindgen(getter, js_name = hasVideo)]
+    pub fn has_video(&self) -> bool {
+        self.has_video
     }
 
     /// The share of the audio converted so far, 0 to 1.
@@ -248,15 +253,17 @@ impl Seek for JsFile {
     }
 }
 
-/// Verifies the muxed file from its probe and, for a video target, returns how to give it its
-/// spatial metadata; a WAV is complete as written.
+/// Verifies the muxed MOV from its probe and returns how to give it its spatial metadata.
 #[wasm_bindgen]
-pub fn finish(muxed: Uint8Array, job_spec: &str, probe: &str) -> JsResult<Option<Rewrite>> {
+pub fn finish(muxed: Uint8Array, job_spec: &str, probe: &str) -> JsResult<Rewrite> {
     let job = job(job_spec)?;
-    let rewrite = match job.target.has_video() {
-        true => Some(plan_injection(&mut JsFile { bytes: muxed, pos: 0 }, job.stereo, job.initial_view, job.head_locked.is_some())?),
-        false => None,
-    };
-    verify_media(&job, &media(probe)?, || inspect_from(&mut Cursor::new(&rewrite.as_ref().expect("video targets are rewritten").moov)))?;
-    Ok(rewrite.map(|r| Rewrite { keep: r.keep as f64, free_at: r.free_at.map(|p| p as f64), moov: r.moov }))
+    let rewrite = plan_injection(&mut JsFile { bytes: muxed, pos: 0 }, job.stereo, job.initial_view, job.head_locked.is_some())?;
+    verify_media(&job, &media(probe)?, || inspect_from(&mut Cursor::new(&rewrite.moov)))?;
+    Ok(Rewrite { keep: rewrite.keep as f64, free_at: rewrite.free_at.map(|p| p as f64), moov: rewrite.moov })
+}
+
+/// Whether the wasm reader takes these WAV bytes; anything else goes through ffmpeg.wasm first.
+#[wasm_bindgen(js_name = readsWav)]
+pub fn reads_wav(bytes: &[u8]) -> bool {
+    spatial360_wav::media(Cursor::new(bytes)).is_ok()
 }

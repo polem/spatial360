@@ -135,16 +135,17 @@ export async function cancel() {
   await loaded
 }
 
-/** The WAV bytes of the input at `path`: the file itself, or ffmpeg's conversion of any other format. */
+/** The WAV bytes of the input at `path`: the file itself when wasm reads it, else ffmpeg's conversion. */
 async function wavBytes(path: string): Promise<Uint8Array> {
   const file = mounted.get(path.slice(0, path.lastIndexOf('/')))
-  if (file && /\.(wav|wave|bwf|rf64)$/i.test(path)) return new Uint8Array(await file.arrayBuffer())
+  const bytes = file && new Uint8Array(await file.arrayBuffer())
+  if (bytes && core.readsWav(bytes)) return bytes
   const wav = `/converted-${next++}.wav`
   const code = await ffmpeg.exec(core.toWavArgs(path, wav))
   if (code !== 0) throw new Error(`ffmpeg could not read ${path} (code ${code})`)
-  const bytes = (await ffmpeg.readFile(wav)) as Uint8Array
+  const converted = (await ffmpeg.readFile(wav)) as Uint8Array
   await ffmpeg.deleteFile(wav)
-  return bytes
+  return converted
 }
 
 export async function encode(job: JobSpec, layout: string, onProgress: (fraction: number) => void): Promise<Blob> {
@@ -154,12 +155,13 @@ export async function encode(job: JobSpec, layout: string, onProgress: (fraction
   const run = generation
   const headLocked = job.headLocked ? await wavBytes(job.headLocked) : undefined
   const renderer = new core.Renderer(spec, layout, await wavBytes(job.spatial), headLocked)
+  const share = renderer.hasVideo ? 0.5 : 1
   const chunks: Uint8Array<ArrayBuffer>[] = []
   let header: Uint8Array | undefined
   try {
     for (let chunk = renderer.next(); chunk; chunk = renderer.next()) {
       chunks.push(chunk as Uint8Array<ArrayBuffer>)
-      onProgress(renderer.progress() / 2)
+      onProgress(renderer.progress() * share)
       await new Promise((resolve) => setTimeout(resolve))
       if (run !== generation) throw new Error('cancelled')
     }
@@ -187,7 +189,7 @@ export async function encode(job: JobSpec, layout: string, onProgress: (fraction
   const bytes = (await ffmpeg.readFile(output)) as Uint8Array<ArrayBuffer>
   await ffmpeg.deleteFile(output)
   if (probed === null) throw new Error('the written file cannot be read back')
-  const rewrite = core.finish(bytes, spec, probed)!
+  const rewrite = core.finish(bytes, spec, probed)
   const { keep, freeAt, moov } = rewrite
   rewrite.free()
   if (freeAt !== undefined) bytes.set(new TextEncoder().encode('free'), freeAt)
