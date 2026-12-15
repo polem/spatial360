@@ -140,6 +140,24 @@ impl Node {
     }
 }
 
+/// Clears the creation and modification times of `mvhd`, `tkhd` and `mdhd` below `node`, so the same
+/// inputs give the same bytes whichever sink wrote the file and when.
+fn zero_dates(node: &mut Node) {
+    match node {
+        Node::Leaf { kind, body } if [b"mvhd", b"tkhd", b"mdhd"].contains(&&*kind) => {
+            let dates = match body.first() {
+                Some(1) => 4..20,
+                _ => 4..12,
+            };
+            if let Some(dates) = body.get_mut(dates) {
+                dates.fill(0);
+            }
+        }
+        Node::Leaf { .. } => {}
+        Node::Container { children, .. } => children.iter_mut().for_each(zero_dates),
+    }
+}
+
 /// Bytes of a sample entry body before its child boxes.
 fn sample_entry_prefix(handler: &Kind, body: &[u8]) -> Option<usize> {
     match handler {
@@ -198,6 +216,7 @@ pub struct Rewrite {
 
 pub fn plan_injection(file: &mut (impl Read + Seek), stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<Rewrite> {
     let (moov, mut tracks) = read_moov(file)?;
+    tracks.iter_mut().for_each(zero_dates);
 
     let (mut video, mut audio) = (false, false);
     for trak in tracks.iter_mut().filter(|n| n.kind() == b"trak") {
@@ -264,4 +283,22 @@ pub fn inspect_from(file: &mut (impl Read + Seek)) -> Result<Inspection> {
         found.v1_uuid |= trak.descend(&[b"uuid"]).and_then(Node::body).is_some_and(|b| b.starts_with(&spherical::V1_UUID));
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_zeroed_in_version_0_and_version_1_headers() {
+        let mvhd_v1 = Node::Leaf { kind: *b"mvhd", body: [&[1, 0, 0, 0][..], &[0xaa; 16], &[0xbb; 4]].concat() };
+        let tkhd_v0 = Node::Leaf { kind: *b"tkhd", body: [&[0, 0, 0, 3][..], &[0xaa; 8], &[0xbb; 4]].concat() };
+        let mut moov = Node::Container { kind: *b"moov", prefix: Vec::new(), children: vec![mvhd_v1, tkhd_v0] };
+
+        zero_dates(&mut moov);
+
+        let bodies: Vec<_> = moov.children().iter().filter_map(Node::body).collect();
+        assert_eq!(bodies[0], [&[1, 0, 0, 0][..], &[0; 16], &[0xbb; 4]].concat());
+        assert_eq!(bodies[1], [&[0, 0, 0, 3][..], &[0; 8], &[0xbb; 4]].concat());
+    }
 }
