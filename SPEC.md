@@ -161,15 +161,19 @@ crates/
 - **Choice:** each adapter declares the jobs it can do; the native one is used
   when it covers the job, ffmpeg otherwise. The CLI's `--backend ffmpeg|native`
   forces one for debugging. The web app offers only what its adapters cover.
-- **Per OS:** ffmpeg everywhere. AVFoundation on macOS for the jobs the spike
-  validated (§9). Windows and Linux stay on ffmpeg only: Media Foundation has no
+- **Per OS:** ffmpeg everywhere. On macOS, AVFoundation probes, reads WAV,
+  grabs preview frames (not DNxHR) and muxes PCM into MOV (§9); ffmpeg keeps AAC
+  (Apple's encoder only labels 4 channels as quad), MP4, Matroska and whatever
+  AVFoundation cannot open. The `-no-ffmpeg` DMG becomes the default: features
+  that need ffmpeg show "Needs ffmpeg" with Locate…; the DMG bundling ffmpeg
+  stays. Windows and Linux stay on ffmpeg only: Media Foundation has no
   4-channel AAC, no MOV sink and caps HEVC decoding at 4096×2304; Linux has no
   media API besides GStreamer, which adds nothing over ffmpeg.
 - Progress from ffmpeg comes from `-progress pipe:1`.
 - Injection: mux with `moov` at the end, then rewrite only `moov`. Chunk
   offsets do not move, so `stco`/`co64` need no patching.
-- Determinism: `-fflags +bitexact`, `-map_metadata -1`, and a fixed creation
-  time; native sinks get their `mvhd`/`tkhd`/`mdhd` dates rewritten with `moov`.
+- Determinism: `-fflags +bitexact`, `-map_metadata -1`, and `plan_injection`
+  zeroes the `mvhd`/`tkhd`/`mdhd` dates for every sink.
 - Tests run the real adapters on generated fixtures.
 - Bundling ffmpeg means an LGPL build, licence notices in the app, and code
   signing and notarisation of the binary.
