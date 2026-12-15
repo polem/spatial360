@@ -59,7 +59,7 @@ pub fn preview(spatial: &Path, layout: Option<Layout>, head_locked: Option<&Path
     let layout = match layout {
         Some(layout) => layout,
         None => probe(spatial)?
-            .audio()
+            .audio
             .and_then(|audio| Layout::detect(audio.channels?))
             .ok_or_else(|| Error::Unsupported("spatial audio needs 4, 9 or 16 channels".into()))?,
     };

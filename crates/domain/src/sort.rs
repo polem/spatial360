@@ -35,8 +35,8 @@ pub fn sort_probed(files: impl IntoIterator<Item = (PathBuf, Option<Media>)>) ->
     for (path, media) in files {
         let role = match media {
             None => Err("not an audio or video file".to_string()),
-            Some(media) if media.video().is_some() => Ok(Role::Video),
-            Some(media) => match media.audio().and_then(|a| a.channels) {
+            Some(media) if media.video.is_some() => Ok(Role::Video),
+            Some(media) => match media.audio.and_then(|a| a.channels) {
                 Some(2) => Ok(Role::HeadLocked),
                 Some(n) if Layout::detect(n).is_some() => Ok(Role::Spatial),
                 Some(n) => Err(format!("{n} channels (need 4, 9 or 16)")),

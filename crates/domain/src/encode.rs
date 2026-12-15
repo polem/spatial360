@@ -75,15 +75,15 @@ impl Job {
 
 /// Validates a job from its probed inputs; `overwrites_input` says the output is one of `Job::inputs`.
 pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, video: Option<&Media>, overwrites_input: bool) -> Check {
-    let layout = job.layout.or_else(|| spatial.audio()?.channels.and_then(Layout::detect));
+    let layout = job.layout.or_else(|| spatial.audio.as_ref()?.channels.and_then(Layout::detect));
     let issues = validate(job, layout, spatial, head_locked, video, overwrites_input);
     let resampled = [Some(spatial), head_locked.filter(|_| job.target.has_video())]
         .into_iter()
         .flatten()
-        .any(|m| m.audio().is_some_and(|a| a.sample_rate() != Some(SAMPLE_RATE)));
+        .any(|m| m.audio.as_ref().is_some_and(|a| a.sample_rate != Some(SAMPLE_RATE)));
     let duration = match video {
-        Some(v) => v.video().and_then(|s| s.duration()),
-        None => spatial.audio().and_then(|s| s.duration()),
+        Some(v) => v.video.as_ref().and_then(|s| s.duration),
+        None => spatial.audio.as_ref().and_then(|s| s.duration),
     };
     Check { layout, resampled, issues, duration }
 }
@@ -92,8 +92,8 @@ pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, vide
 pub fn verify_media(job: &Job, media: &Media, inspect: impl FnOnce() -> Result<Inspection>) -> Result<Option<Inspection>> {
     let head_locked = job.head_locked.is_some();
     let channels = if head_locked { 6 } else { 4 };
-    let audio = media.audio();
-    let (found_channels, found_rate) = (audio.and_then(|a| a.channels), audio.and_then(|a| a.sample_rate()));
+    let audio = media.audio.as_ref();
+    let (found_channels, found_rate) = (audio.and_then(|a| a.channels), audio.and_then(|a| a.sample_rate));
     if (found_channels, found_rate) != (Some(channels), Some(SAMPLE_RATE)) {
         return Err(Error::Verify(format!("{found_channels:?} audio channels at {found_rate:?} Hz")));
     }

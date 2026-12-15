@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use spatial360_domain::{Error, Sorted, sort_probed};
 
 pub use encode::{check, encode, ffmpeg_args, inject, inspect, preview};
-pub use probe::{FFPROBE_ARGS, describe, probe};
+pub use probe::{FFPROBE_ARGS, describe, media_from_json, probe};
 pub use tools::{set_tool_dir, tool_dir, tools_bundled};
 
 /// Places dropped files by content; see `sort_probed`.

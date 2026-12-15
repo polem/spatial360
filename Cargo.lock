@@ -6672,8 +6672,6 @@ dependencies = [
 name = "spatial360-domain"
 version = "0.6.0"
 dependencies = [
- "serde",
- "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -6681,6 +6679,8 @@ dependencies = [
 name = "spatial360-ffmpeg"
 version = "0.6.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "spatial360-domain",
  "tempfile",
 ]

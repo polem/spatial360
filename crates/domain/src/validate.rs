@@ -63,7 +63,7 @@ pub fn validate(
         issues.push(error(Field::Output, "output would overwrite an input"));
     }
 
-    let Some(audio) = spatial.audio() else {
+    let Some(audio) = &spatial.audio else {
         issues.push(error(Field::Spatial, "spatial audio file has no audio stream"));
         return issues;
     };
@@ -83,12 +83,12 @@ pub fn validate(
         return issues;
     }
 
-    let head_locked = head_locked.map(|m| m.audio());
+    let head_locked = head_locked.map(|m| m.audio.as_ref());
     if head_locked.is_some_and(|s| s.and_then(|s| s.channels) != Some(2)) {
         issues.push(error(Field::HeadLocked, "head-locked audio must be stereo"));
     }
 
-    let Some(v) = video.and_then(|m| m.video()) else {
+    let Some(v) = video.and_then(|m| m.video.as_ref()) else {
         issues.push(error(Field::Video, if job.video.is_none() { "a video file is required" } else { "video file has no video stream" }));
         return issues;
     };
@@ -99,10 +99,10 @@ pub fn validate(
             issues.push(warning(Field::Video, message));
         }
     }
-    if let (Some(d), Some(fps)) = (v.duration(), v.frame_rate()) {
+    if let (Some(d), Some(fps)) = (v.duration, v.frame_rate) {
         let streams = [(Field::Spatial, "spatial audio", Some(audio)), (Field::HeadLocked, "head-locked audio", head_locked.flatten())];
         for (field, name, stream) in streams {
-            let Some(gap) = stream.and_then(|s| s.duration()).map(|a| (a - d).abs()) else { continue };
+            let Some(gap) = stream.and_then(|s| s.duration).map(|a| (a - d).abs()) else { continue };
             if gap > 1.0 {
                 issues.push(error(field, format!("{name} and video durations differ by {gap:.3} s")));
             } else if gap > 1.0 / fps {

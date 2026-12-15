@@ -12,7 +12,7 @@ pub use binaural::{Binaural, PREVIEW_CHANNELS};
 pub use encode::{Check, Job, Progress, Report, SAMPLE_RATE, check_media, verify_media};
 pub use isobmff::{Inspection, Rewrite, inspect_from, plan_injection};
 pub use layout::{LAYOUTS, Layout};
-pub use probe::{Media, summary};
+pub use probe::{Media, Stream, summary};
 pub use sort::{Role, Sorted, sort_probed};
 pub use spherical::{InitialView, STEREO_MODES, StereoMode};
 pub use target::{TARGETS, Target};
@@ -29,7 +29,7 @@ pub enum Error {
     #[error("{tool} failed: {stderr}")]
     Tool { tool: &'static str, stderr: String },
     #[error("unreadable probe output: {0}")]
-    Probe(#[from] serde_json::Error),
+    Probe(String),
     #[error("malformed {0} box")]
     MalformedBox(String),
     #[error("{0}")]

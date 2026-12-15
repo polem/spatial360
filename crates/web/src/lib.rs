@@ -11,7 +11,7 @@ use spatial360_domain::{
     InitialView, Job, LAYOUTS, Layout, Media, STEREO_MODES, TARGETS, Target, check_media, inspect_from, plan_injection, sort_probed,
     verify_media,
 };
-use spatial360_ffmpeg::FFPROBE_ARGS;
+use spatial360_ffmpeg::{FFPROBE_ARGS, media_from_json};
 use wasm_bindgen::prelude::*;
 
 type JsResult<T> = Result<T, JsError>;
@@ -53,7 +53,7 @@ fn job(spec: &str) -> JsResult<Job> {
 }
 
 fn media(probe: &str) -> JsResult<Media> {
-    Ok(Media::from_json(probe.as_bytes())?)
+    Ok(media_from_json(probe.as_bytes())?)
 }
 
 fn layout_json(layout: Layout) -> Value {
@@ -78,7 +78,7 @@ pub fn ffprobe_args() -> Vec<String> {
 /// Whether ffprobe's output describes an audio or video file.
 #[wasm_bindgen(js_name = isMedia)]
 pub fn is_media(probe: &str) -> bool {
-    Media::from_json(probe.as_bytes()).is_ok()
+    media_from_json(probe.as_bytes()).is_ok()
 }
 
 #[wasm_bindgen]
