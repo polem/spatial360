@@ -4,7 +4,7 @@ members = ["crates/domain", "crates/engine", "crates/adapters/wav", "crates/adap
 
 [workspace.package]
 edition = "2024"
-version = "0.6.0"
+version = "0.7.0"
 license = "MIT"
 
 # Release packages only: fat LTO roughly halves the app but takes minutes to link.

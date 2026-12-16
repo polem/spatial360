@@ -6768,7 +6768,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6781,7 +6781,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -6805,7 +6805,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-avf"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -6823,7 +6823,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-avf-loader"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "libloading 0.9.1",
  "spatial360-domain",
@@ -6831,7 +6831,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-domain"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "audioadapter-buffers",
  "rubato",
@@ -6840,7 +6840,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "spatial360-domain",
  "spatial360-ffmpeg",
@@ -6849,7 +6849,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-ffmpeg"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6859,7 +6859,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-wav"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "spatial360-domain",
  "spatial360-engine",
@@ -6869,7 +6869,7 @@ dependencies = [
 
 [[package]]
 name = "spatial360-web"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "js-sys",
  "serde",
