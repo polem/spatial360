@@ -74,15 +74,19 @@ jobs:
           name="Spatial360-${{ matrix.name }}"
           version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f 2)
           exe=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
-          [ "$RUNNER_OS" = macOS ] || cargo build --profile ship -p spatial360-app -p spatial360
+          if [ "$RUNNER_OS" = macOS ]; then
+            scripts/bundle-macos.sh ffmpeg
+            mv target/dist/Spatial360.dmg "dist/$name.dmg"
+            scripts/bundle-macos.sh --no-avfoundation
+            mv target/dist/Spatial360.dmg "dist/$name-no-ffmpeg.dmg"
+            scripts/bundle-macos.sh
+            mv target/dist/Spatial360.dmg "dist/$name-avfoundation.dmg"
+            exit 0
+          fi
+          cargo build --profile ship -p spatial360-app -p spatial360
           for suffix in "" -no-ffmpeg; do
             bundled=$([ -z "$suffix" ] && echo ffmpeg || true)
             dir="$name$suffix"
-            if [ "$RUNNER_OS" = macOS ]; then
-              scripts/bundle-macos.sh $bundled
-              mv target/dist/Spatial360.dmg "dist/$dir.dmg"
-              continue
-            fi
             mkdir "$dir"
             cp "target/ship/spatial360-app$exe" "$dir/Spatial360$exe"
             # Windows and macOS file names ignore case, so the CLI must not be called spatial360 next to Spatial360.
@@ -127,7 +131,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          **Downloads:** `macos-arm64` (macOS 12+, Apple Silicon), `linux-x86_64`, `windows-x86_64`. Archives ending in `-no-ffmpeg` leave ffmpeg out: install it (Homebrew, winget, your distribution) or choose its folder under Tools in the app, or pass `--ffmpeg-dir` to the CLI.
+          **Downloads:** `macos-arm64` (macOS 12+, Apple Silicon), `linux-x86_64`, `windows-x86_64`. Archives ending in `-no-ffmpeg` leave ffmpeg out: install it (Homebrew, winget, your distribution) or choose its folder under Tools in the app, or pass `--ffmpeg-dir` to the CLI. On macOS, `-avfoundation` leaves ffmpeg out too and encodes WAV, AIFF, CAF and MOV/MP4 (H.264, HEVC, ProRes) with Apple's frameworks, slower than ffmpeg for some MOV jobs; it still uses an ffmpeg you install.
 
           **macOS:** open the DMG, drag `Spatial360.app` to Applications and open it. The app is not notarized: the first time, open **System Settings → Privacy & Security** and click **Open Anyway**.
           **Windows:** run `Spatial360-windows-x86_64-setup.exe` (no admin rights needed), or unzip the portable `.zip`; SmartScreen may ask to confirm (More info → Run anyway).

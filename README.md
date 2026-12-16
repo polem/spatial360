@@ -54,7 +54,8 @@ Pick an output format first; the sections it does not use collapse to one line.
 
 Download the archive for your system from
 [Releases](https://github.com/polem/spatial360/releases). The plain downloads
-bundle static `ffmpeg` and `ffprobe` builds. The `-no-ffmpeg` downloads use your
+bundle static `ffmpeg` and `ffprobe` builds. The macOS `-avfoundation` DMG needs
+no ffmpeg for WAV, AIFF, CAF and H.264/HEVC/ProRes MOV or MP4. The `-no-ffmpeg` downloads use your
 own ffmpeg: the app looks in your `PATH` and the usual install folders (Homebrew),
 or in the folder you pick with **File → Locate ffmpeg…**; the CLI takes
 `--ffmpeg-dir`.
@@ -109,7 +110,7 @@ cargo test -p spatial360-domain -p spatial360-engine -p spatial360-wav -p spatia
   `.github/workflows/release.yml`.
 - **Profiles:** `--release` builds fast for day-to-day work; the packaging
   scripts and CI use the `ship` profile (fat LTO, stripped, size-optimised).
-- **Packages:** `scripts/bundle-macos.sh [dir with ffmpeg and ffprobe]` builds
+- **Packages:** `scripts/bundle-macos.sh [--no-avfoundation] [dir with ffmpeg and ffprobe]` builds
   `Spatial360.app` and a DMG, with or without ffmpeg; `scripts/package-deb.sh`
   builds the `.deb`; `packaging/windows/spatial360.iss` is the Inno Setup
   installer.

@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Builds target/dist/Spatial360.app and Spatial360.dmg, bundling static ffmpeg/ffprobe when given their folder.
-# Usage: scripts/bundle-macos.sh [dir holding static ffmpeg and ffprobe]
+# Builds target/dist/Spatial360.app and Spatial360.dmg, bundling static ffmpeg/ffprobe when given their folder,
+# and the AVFoundation library unless told not to.
+# Usage: scripts/bundle-macos.sh [--no-avfoundation] [dir holding static ffmpeg and ffprobe]
 set -euo pipefail
+avfoundation=1
+if [ "${1:-}" = --no-avfoundation ]; then
+  avfoundation=
+  shift
+fi
 ffmpeg_dir=${1:-}
 cd "$(dirname "$0")/.."
 version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "spatial360-app") | .version')
@@ -13,7 +19,9 @@ rm -rf target/dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp assets/AppIcon.icns "$app/Contents/Resources/"
 cp target/ship/spatial360-app "$app/Contents/MacOS/Spatial360"
-cp target/ship/libspatial360_avf.dylib "$app/Contents/Frameworks/"
+if [ -n "$avfoundation" ]; then
+  cp target/ship/libspatial360_avf.dylib "$app/Contents/Frameworks/"
+fi
 if [ -n "$ffmpeg_dir" ]; then
   cp "$ffmpeg_dir/ffmpeg" "$ffmpeg_dir/ffprobe" "$app/Contents/MacOS/"
 fi
@@ -38,7 +46,7 @@ PLIST
 
 # Ad-hoc signature: without a Developer ID the recipient approves the app once in Privacy & Security.
 # Bundled ffmpeg/ffprobe keep their own signatures.
-codesign --force --sign - "$app/Contents/Frameworks/libspatial360_avf.dylib"
+[ -z "$avfoundation" ] || codesign --force --sign - "$app/Contents/Frameworks/libspatial360_avf.dylib"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 mkdir target/dist/dmg

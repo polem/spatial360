@@ -187,8 +187,9 @@ crates/
   and muxes 4 or 6 ch PCM into MOV over an H.264, HEVC or ProRes video from a
   `.mov`/`.mp4`/`.m4v` (§9); preview frames (not DNxHR) come with M4. ffmpeg keeps AAC
   (Apple's encoder only labels 4 channels as quad), MP4, Matroska and whatever
-  AVFoundation cannot open. The `-no-ffmpeg` DMG runs on AVFoundation: features
-  that need ffmpeg show "Needs ffmpeg" with Locate…. AVFoundation lives in
+  AVFoundation cannot open. Three DMGs: with ffmpeg; `-no-ffmpeg`, which needs
+  the system's ffmpeg; `-avfoundation`, which runs on AVFoundation without
+  ffmpeg, slower for a MOV that ffmpeg would copy or resample while muxing. AVFoundation lives in
   `libspatial360_avf.dylib` (next to the binary, or in `Contents/Frameworks`),
   opened only when ffmpeg is missing or cannot read a file: linking the
   frameworks costs every launch about 0.6 MB even when ffmpeg does the work. Windows and Linux stay on ffmpeg only: Media Foundation has no

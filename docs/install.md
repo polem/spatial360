@@ -31,7 +31,7 @@ The `.zip` is the portable version: extract it anywhere and run
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install ./spatial360_0.6.0_amd64.deb
+sudo apt install ./spatial360_0.7.0_amd64.deb
 ```
 
 ffmpeg 4.4 or later is installed from your distribution with it.
@@ -44,7 +44,10 @@ Vulkan, and Wayland or X11.
 Spatial360 uses ffmpeg to read and write files. The downloads above include it.
 
 The `-no-ffmpeg` downloads are smaller and use the ffmpeg already on your
-computer. The app looks for it in your `PATH`, then in the usual install
+computer. On macOS, the `-avfoundation` DMG needs no ffmpeg for WAV, AIFF,
+CAF and MOV/MP4 files with H.264, HEVC or ProRes video: it uses Apple's
+frameworks, which are slower than ffmpeg for some MOV encodes, and still picks
+up an ffmpeg you install. The app looks for it in your `PATH`, then in the usual install
 folders such as Homebrew's. If it finds none, a banner asks you to locate the
 folder that holds `ffmpeg` and `ffprobe`. You can change that folder at any
 time with **File → Locate ffmpeg…**.
