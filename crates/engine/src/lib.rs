@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 use spatial360_domain::{
-    AudioIn, Check, Converter, Error, InitialView, Inspection, Job, Layout, Progress, Report, Result, SAMPLE_RATE, Sink, Sorted, Source,
+    AudioIn, Check, Converter, Error, InitialView, Inspection, Job, Layout, Mux, Progress, Report, Result, SAMPLE_RATE, Sink, Sorted, Source,
     StereoMode, check_media, inspect_from, plan_injection, sort_probed, summary, pack_s24, verify_media,
 };
 
@@ -92,28 +92,40 @@ fn write(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(Progress),
 ) -> Result<()> {
-    // Resampling dominates when an input is not at 48 kHz: two threads share the spatial channels then.
-    let bounds: &[usize] = if check.resampled { &[0, 2, 4] } else { &[0, 4] };
+    // A sink that reads the spatial file itself skips decoding it here, as the single ffmpeg did before.
+    if check.passthrough {
+        let rate = source.probe(&job.spatial)?.audio.and_then(|a| a.sample_rate).unwrap_or(SAMPLE_RATE);
+        let passthrough = Mux { audio: Some(&job.spatial), rate, ..job.mux(output, check.video_codec.as_deref()) };
+        if sink.supports(&passthrough) {
+            remove_stale(output)?;
+            return sink.open(&passthrough)?.finish();
+        }
+    }
+    let (spatial, head_locked) = (source.audio(&job.spatial)?, job.head_locked.as_deref().map(|path| source.audio(path)).transpose()?);
+    // A sink that resamples while it muxes (ffmpeg) gets the inputs' own rate, as the single ffmpeg did before.
+    let input_rate = spatial.rate();
+    let at_input_rate = Mux { rate: input_rate, ..job.mux(output, check.video_codec.as_deref()) };
+    let same_rate = head_locked.as_ref().is_none_or(|h| h.rate() == input_rate);
+    let mux = if same_rate && sink.supports(&at_input_rate) { at_input_rate } else { job.mux(output, check.video_codec.as_deref()) };
+    // Resampling here dominates: two threads share the spatial channels then.
+    let bounds: &[usize] = if mux.rate != input_rate { &[0, 2, 4] } else { &[0, 4] };
     let parts: Vec<Range<usize>> = bounds.windows(2).map(|w| w[0]..w[1]).collect();
-    let mut spatial = fan_out(source.audio(&job.spatial)?, parts.len()).into_iter();
-    let mut head_locked = job.head_locked.as_deref().map(|path| source.audio(path).map(|h| fan_out(h, 1).remove(0))).transpose()?;
+    // A single part reads its inputs on its own thread already; several share one decoded spatial stream.
+    let mut spatial = if parts.len() == 1 { vec![spatial] } else { fan_out(spatial, parts.len()) }.into_iter();
+    let mut head_locked = head_locked;
     let last = parts.len() - 1;
     let converters = parts
         .iter()
         .enumerate()
         .map(|(i, range)| {
             let head_locked = if i == last { head_locked.take() } else { None };
-            Converter::for_job_part(job, layout, range.clone(), spatial.next().expect("one input per part"), head_locked)
+            Converter::for_job_part(job, layout, range.clone(), mux.rate, spatial.next().expect("one input per part"), head_locked)
         })
         .collect::<Result<Vec<_>>>()?;
     let widths: Vec<usize> = parts.iter().enumerate().map(|(i, r)| r.len() + if i == last && job.head_locked.is_some() { 2 } else { 0 }).collect();
-    // A sink writes a new file: a partial left by an earlier run would stop AVAssetWriter.
-    match std::fs::remove_file(output) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
-    }
-    let mut out = sink.open(&job.mux(output, check.video_codec.as_deref()))?;
-    let total = check.duration.map(|d| d * f64::from(SAMPLE_RATE)).filter(|t| *t > 0.0);
+    remove_stale(output)?;
+    let mut out = sink.open(&mux)?;
+    let total = check.duration.map(|d| d * f64::from(mux.rate)).filter(|t| *t > 0.0);
     // Conversion runs on its own threads so that it overlaps reading and writing, as ffmpeg's threads did.
     std::thread::scope(|scope| {
         let parts: Vec<Receiver<Result<Vec<f32>>>> = converters
@@ -179,13 +191,21 @@ fn write(
     out.finish()
 }
 
+/// A sink writes a new file: a partial left by an earlier run would stop AVAssetWriter.
+fn remove_stale(output: &Path) -> Result<()> {
+    match std::fs::remove_file(output) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Chunks queued between pipeline threads: enough to ride out a slow read or write, little memory.
 const DEPTH: usize = 1;
 
 type Shared = std::result::Result<Arc<Vec<f32>>, Arc<Error>>;
 
-/// Decodes `input` ahead on its own thread and hands every chunk to each of `readers`, so reading
-/// overlaps converting and several converters can share one input.
+/// Decodes `input` ahead on its own thread and hands every chunk to each of `readers`, so several
+/// converters share one input.
 fn fan_out(mut input: Box<dyn AudioIn>, readers: usize) -> Vec<Box<dyn AudioIn>> {
     let (channels, rate) = (input.channels(), input.rate());
     let (sends, receivers): (Vec<_>, Vec<_>) = (0..readers).map(|_| sync_channel::<Shared>(DEPTH)).unzip();

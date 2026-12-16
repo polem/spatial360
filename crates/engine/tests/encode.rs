@@ -220,6 +220,18 @@ fn output_whose_partial_file_is_an_input_is_rejected() {
 }
 
 #[test]
+fn a_48_khz_ambix_input_reaches_the_mov_bit_for_bit() {
+    let dir = tempfile::tempdir().unwrap();
+    let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
+    let job = job(dir.path(), foa.clone(), Layout::AmbiX1, video(dir.path(), "64x32"));
+
+    encode(&job).unwrap();
+
+    let s24 = |path: &Path| Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(path).args(["-map", "0:a", "-f", "s24le", "-"]).output().unwrap().stdout;
+    assert!(s24(&job.output) == s24(&foa));
+}
+
+#[test]
 fn encoding_the_same_job_twice_gives_identical_files() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);

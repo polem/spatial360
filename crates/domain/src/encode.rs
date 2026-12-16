@@ -62,6 +62,8 @@ pub struct Check {
     pub duration: Option<f64>,
     /// Of the video, in `Stream::codec`'s vocabulary.
     pub video_codec: Option<String>,
+    /// The MOV's audio is the spatial file's as is, 4-channel ambiX with nothing added, at any rate.
+    pub passthrough: bool,
 }
 
 impl Check {
@@ -93,7 +95,7 @@ impl Job {
     /// What a sink writes for this job at `output`; `video_codec` is the probed video's.
     pub fn mux<'a>(&'a self, output: &'a Path, video_codec: Option<&'a str>) -> Mux<'a> {
         let video = self.video.as_deref().filter(|_| self.target.has_video());
-        Mux { output, video, channels: self.channels(), container: self.target.container(), video_codec }
+        Mux { output, video, channels: self.channels(), rate: SAMPLE_RATE, container: self.target.container(), video_codec, audio: None }
     }
 }
 
@@ -110,7 +112,11 @@ pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, vide
         None => spatial.audio.as_ref().and_then(|s| s.duration),
     };
     let video_codec = video.and_then(|v| v.video.as_ref()?.codec.clone());
-    Check { layout, resampled, issues, duration, video_codec }
+    let passthrough = job.target == Target::YouTube
+        && job.head_locked.is_none()
+        && layout == Some(Layout::AmbiX1)
+        && spatial.audio.as_ref().is_some_and(|a| a.channels == Some(4));
+    Check { layout, resampled, issues, duration, video_codec, passthrough }
 }
 
 /// Checks a written file from its probe, then for a video target the metadata `inspect` reads back.

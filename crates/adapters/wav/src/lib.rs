@@ -9,10 +9,10 @@ use spatial360_domain::{AudioIn, AudioOut, Container, Error, Media, Mux, Result,
 const READS: [&str; 4] = ["wav", "wave", "bwf", "rf64"];
 
 /// Frames decoded per read.
-const FRAMES: usize = 4096;
+const FRAMES: usize = 2048;
 
 /// Bytes per system call: large file reads and writes, while decoded chunks stay small.
-const IO_BUFFER: usize = 192 * 1024;
+const IO_BUFFER: usize = 64 * 1024;
 
 /// Reads PCM and float WAV, BWF and RF64; writes 24-bit WAV that turns into RF64 past 4 GiB.
 pub struct Wav;
@@ -33,7 +33,7 @@ impl Source for Wav {
 
 impl Sink for Wav {
     fn supports(&self, mux: &Mux) -> bool {
-        mux.container == Container::Wav
+        mux.container == Container::Wav && mux.audio.is_none() && mux.rate == SAMPLE_RATE
     }
 
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>> {

@@ -39,7 +39,12 @@ impl Sink for Ffmpeg {
     }
 
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>> {
-        Ok(Box::new(pipe::Muxer::spawn(&mux_args(mux, Path::new("pipe:0")))?))
+        // A 48 kHz 24-bit file read as is is copied, which is lighter than encoding it again.
+        let copy = match mux.audio {
+            Some(file) => probe::probe(file)?.audio.is_some_and(|a| a.codec.as_deref() == Some("pcm_s24le")) && mux.rate == SAMPLE_RATE,
+            None => false,
+        };
+        Ok(Box::new(pipe::Muxer::spawn(&mux_args(mux, mux.audio.unwrap_or(Path::new("pipe:0")), copy))?))
     }
 }
 
@@ -62,21 +67,26 @@ pub fn to_wav_args(input: &Path, output: &Path) -> Vec<OsString> {
 }
 
 /// ffmpeg arguments that write `mux` from raw 24-bit little-endian PCM read at `audio`.
-pub fn mux_args(mux: &Mux, audio: &Path) -> Vec<OsString> {
+/// `copy` keeps the audio stream as it is, for a file that is already 48 kHz 24-bit PCM.
+pub fn mux_args(mux: &Mux, audio: &Path, copy: bool) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"].map(OsString::from).into();
     if let Some(video) = mux.video {
         args.extend(["-i".into(), video.into()]);
     }
-    let rate = SAMPLE_RATE.to_string();
-    let layout = format!("{}c", mux.channels);
-    args.extend(["-f", "s24le", "-ar", &rate, "-ch_layout", &layout, "-i"].map(OsString::from));
-    args.push(audio.into());
+    if mux.audio.is_none() {
+        let (rate, layout) = (mux.rate.to_string(), format!("{}c", mux.channels));
+        args.extend(["-f", "s24le", "-ar", &rate, "-ch_layout", &layout].map(OsString::from));
+    }
+    args.extend(["-i".into(), audio.into()]);
     let audio_input = usize::from(mux.video.is_some());
     if mux.video.is_some() {
         args.extend(["-map", "0:v:0", "-c:v", "copy"].map(OsString::from));
     }
     args.extend(["-map".into(), format!("{audio_input}:a:0").into()]);
-    args.extend(["-c:a", "pcm_s24le", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-f"].map(OsString::from));
+    if mux.rate != SAMPLE_RATE {
+        args.extend(["-af".into(), format!("aresample={SAMPLE_RATE}").into()]);
+    }
+    args.extend(["-c:a", if copy { "copy" } else { "pcm_s24le" }, "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-f"].map(OsString::from));
     args.push(match mux.container {
         Container::Mov => "mov".into(),
         Container::Wav => "wav".into(),

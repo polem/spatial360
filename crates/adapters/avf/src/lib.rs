@@ -9,7 +9,7 @@ use std::path::Path;
 
 use objc2::rc::Retained;
 use objc2_foundation::{NSError, NSURL};
-use spatial360_domain::{AudioIn, AudioOut, Container, Error, Media, Mux, Result, Sink, Source};
+use spatial360_domain::{AudioIn, AudioOut, Container, Error, Media, Mux, Result, SAMPLE_RATE, Sink, Source};
 
 // AVURLAsset picks the format from the extension and opens no track in a .wave, .bwf or .rf64 file.
 const READS: [&str; 8] = ["wav", "aif", "aiff", "caf", "mov", "mp4", "m4v", "m4a"];
@@ -36,6 +36,8 @@ impl Source for AvFoundation {
 impl Sink for AvFoundation {
     fn supports(&self, mux: &Mux) -> bool {
         mux.container == Container::Mov
+            && mux.audio.is_none()
+            && mux.rate == SAMPLE_RATE
             && matches!(mux.channels, 4 | 6)
             && mux.video.is_some_and(|video| has_extension(video, &VIDEO_FILES))
             && mux.video_codec.is_some_and(|codec| VIDEO_CODECS.contains(&codec))

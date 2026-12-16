@@ -15,7 +15,7 @@ pub type ChannelMap = [(usize, f32); 4];
 pub(crate) const IDENTITY: ChannelMap = [(0, 1.0), (1, 1.0), (2, 1.0), (3, 1.0)];
 
 /// Frames read and converted per step.
-const CHUNK: usize = 4096;
+const CHUNK: usize = 2048;
 
 fn compose(first: ChannelMap, then: ChannelMap) -> ChannelMap {
     then.map(|(channel, gain)| (first[channel].0, first[channel].1 * gain))
@@ -191,19 +191,20 @@ impl Converter {
 
     /// The audio `job` writes: 48 kHz, 4 channels in the target's order, plus 2 head-locked.
     pub fn for_job(job: &Job, layout: Layout, spatial: Box<dyn AudioIn>, head_locked: Option<Box<dyn AudioIn>>) -> Result<Self> {
-        Self::for_job_part(job, layout, 0..4, spatial, head_locked)
+        Self::for_job_part(job, layout, 0..4, SAMPLE_RATE, spatial, head_locked)
     }
 
-    /// The `spatial` channels of what `for_job` writes, then the head-locked pair when given. Each output
-    /// channel depends on one input channel only, so parts converted apart interleave into the same samples.
+    /// The `spatial` channels of what `for_job` writes at `rate`, then the head-locked pair when given. Each
+    /// output channel depends on one input channel only, so parts converted apart interleave into the same samples.
     pub fn for_job_part(
         job: &Job,
         layout: Layout,
         spatial: Range<usize>,
+        rate: u32,
         input: Box<dyn AudioIn>,
         head_locked: Option<Box<dyn AudioIn>>,
     ) -> Result<Self> {
-        Self::new(&compose(layout.foa_map(), job.target.output_map())[spatial], input, head_locked, SAMPLE_RATE, 0)
+        Self::new(&compose(layout.foa_map(), job.target.output_map())[spatial], input, head_locked, rate, 0)
     }
 
     /// `PREVIEW_CHANNELS` at `rate`: ambiX, then the head-locked pair or silence.

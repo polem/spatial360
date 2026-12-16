@@ -49,7 +49,7 @@ fn decodes_every_sample_format_like_ffmpeg() {
 #[test]
 fn b_format_target_written_in_process_matches_the_ffmpeg_sink() {
     let dir = tempfile::tempdir().unwrap();
-    let spatial = wav(dir.path(), "hoa.wav", 16, &["-c:a", "pcm_s24le"]);
+    let spatial = wav(dir.path(), "hoa.wav", 16, &["-c:a", "pcm_s24le", "-ar", "48000"]);
     let job = |output: &str| Job {
         target: Target::BFormat(Layout::FuMa1),
         spatial: spatial.clone(),

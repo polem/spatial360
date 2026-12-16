@@ -212,7 +212,7 @@ impl Renderer {
 #[wasm_bindgen(js_name = muxArgs)]
 pub fn mux(job_spec: &str, audio: &str) -> JsResult<Vec<String>> {
     let job = job(job_spec)?;
-    Ok(strings(mux_args(&job.mux(&job.output, None), Path::new(audio))))
+    Ok(strings(mux_args(&job.mux(&job.output, None), Path::new(audio), false)))
 }
 
 /// Cut the file to `keep` bytes, write `free` over the 4 bytes at `freeAt`, then append `moov`.

@@ -33,14 +33,18 @@ pub enum Container {
 }
 
 /// A file to write: 48 kHz audio with `channels` channels and, for a MOV, `video`'s first video stream copied as is.
+/// The PCM arrives at `rate`; a sink that cannot resample to 48 kHz supports only `SAMPLE_RATE`.
 #[derive(Debug, Clone, Copy)]
 pub struct Mux<'a> {
     pub output: &'a Path,
     pub video: Option<&'a Path>,
     pub channels: usize,
+    pub rate: u32,
     pub container: Container,
     /// Of `video`, in `Stream::codec`'s vocabulary.
     pub video_codec: Option<&'a str>,
+    /// A file whose audio needs no channel conversion: the sink reads it itself, at `rate`, and `write` gets nothing.
+    pub audio: Option<&'a Path>,
 }
 
 pub trait Sink: Sync {
