@@ -6,7 +6,7 @@ use std::ffi::{CString, c_char};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use spatial360_domain::{AudioIn, AudioOut, Backend, Error, Media, Mux, Result, Sink, Source};
+use spatial360_domain::{AudioIn, AudioOut, BUILD, Backend, Error, Media, Mux, Result, Sink, Source};
 
 const LIBRARY: &str = "libspatial360_avf.dylib";
 
@@ -21,21 +21,21 @@ fn candidates() -> Vec<PathBuf> {
 fn backend() -> Option<&'static dyn Backend> {
     static BACKEND: OnceLock<Option<&'static dyn Backend>> = OnceLock::new();
     *BACKEND.get_or_init(|| {
-        let version = CString::new(env!("CARGO_PKG_VERSION")).expect("a version has no NUL");
+        let build = CString::new(BUILD).expect("a build id has no NUL");
         candidates().into_iter().filter(|path| path.is_file()).find_map(|path| {
-            // SAFETY: the library is this build's spatial360-avf; the version check below refuses another one.
+            // SAFETY: the library is spatial360-avf; the build check below refuses one from another build.
             let library = unsafe { libloading::Library::new(&path) }.ok()?;
             let library: &'static libloading::Library = Box::leak(Box::new(library));
             type Entry = unsafe extern "C" fn(*const c_char) -> *const &'static dyn Backend;
             let entry = unsafe { library.get::<Entry>(b"spatial360_avf_backend") }.ok()?;
-            let backend = unsafe { entry(version.as_ptr()) };
+            let backend = unsafe { entry(build.as_ptr()) };
             (!backend.is_null()).then(|| unsafe { *backend })
         })
     })
 }
 
 fn missing() -> Error {
-    Error::Unsupported(format!("{LIBRARY} not found next to the executable"))
+    Error::Unsupported(format!("{LIBRARY} from this build not found next to the executable"))
 }
 
 impl Source for AvFoundation {

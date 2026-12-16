@@ -50,6 +50,11 @@ impl Writer {
         let video_asset = asset(video)?;
         let track = first_track(&video_asset, unsafe { AVMediaTypeVideo }).ok_or_else(|| Error::Unsupported("no video stream".into()))?;
         let (reader, output) = reader(&video_asset, &track, None)?;
+        // AVAssetWriter refuses to replace a file, e.g. a partial left by an earlier run.
+        match std::fs::remove_file(mux.output) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
         let output_url = url(mux.output)?;
         objc(|| unsafe {
             let file_type = AVFileTypeQuickTimeMovie.expect("AVFoundation defines the QuickTime file type");
@@ -195,7 +200,7 @@ impl AudioOut for Writer {
         Ok(())
     }
 
-    fn finish(mut self: Box<Self>) -> Result<()> {
+    fn finish(mut self: Box<Self>, _: &mut dyn FnMut(f64) -> bool) -> Result<()> {
         unsafe { self.audio.markAsFinished() };
         while self.video.is_some() {
             self.step()?;

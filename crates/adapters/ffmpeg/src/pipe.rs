@@ -1,11 +1,11 @@
 //! ffmpeg processes that stream raw PCM through their stdout or stdin.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::thread::JoinHandle;
 
-use spatial360_domain::{AudioIn, AudioOut, Result};
+use spatial360_domain::{AudioIn, AudioOut, Error, Result};
 
 use crate::tools::tool;
 use crate::{spawn_error, tool_error};
@@ -101,13 +101,15 @@ impl AudioIn for Decoder {
 pub struct Muxer {
     running: Running,
     stdin: Option<ChildStdin>,
+    /// `-progress` lines, when ffmpeg reads its audio from a file.
+    progress: Option<ChildStdout>,
 }
 
 impl Muxer {
-    pub fn spawn(args: &[OsString]) -> Result<Self> {
-        let mut running = Running::spawn(args, Stdio::piped(), Stdio::null())?;
-        let stdin = running.child.stdin.take();
-        Ok(Self { running, stdin })
+    pub fn spawn(args: &[OsString], progress: bool) -> Result<Self> {
+        let mut running = Running::spawn(args, Stdio::piped(), if progress { Stdio::piped() } else { Stdio::null() })?;
+        let (stdin, progress) = (running.child.stdin.take(), running.child.stdout.take());
+        Ok(Self { running, stdin, progress })
     }
 }
 
@@ -123,8 +125,16 @@ impl AudioOut for Muxer {
         Ok(())
     }
 
-    fn finish(mut self: Box<Self>) -> Result<()> {
+    fn finish(mut self: Box<Self>, progress: &mut dyn FnMut(f64) -> bool) -> Result<()> {
         self.stdin = None;
+        if let Some(lines) = self.progress.take() {
+            for line in BufReader::new(lines).lines() {
+                let Some(us) = line?.strip_prefix("out_time_us=").and_then(|us| us.parse::<f64>().ok()) else { continue };
+                if !progress(us / 1e6) {
+                    return Err(Error::Cancelled);
+                }
+            }
+        }
         self.running.wait()
     }
 }

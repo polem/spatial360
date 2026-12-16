@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
@@ -7,57 +7,10 @@ use spatial360_engine::{inspect, sort_inputs};
 use spatial360_ffmpeg::Ffmpeg;
 
 mod common;
-use common::{channel_samples, dominant, magnitude};
-
-fn ffmpeg(cmd: &mut Command) {
-    let status = cmd.args(["-hide_banner", "-loglevel", "error", "-y"]).status().unwrap();
-    assert!(status.success(), "{cmd:?}");
-}
-
-/// A 2 s, 48 kHz WAV whose channel i is a sine at `freqs[i]`.
-fn tones(dir: &Path, name: &str, freqs: &[u32]) -> PathBuf {
-    tones_at(dir, name, freqs, 48_000)
-}
-
-fn tones_at(dir: &Path, name: &str, freqs: &[u32], rate: u32) -> PathBuf {
-    let path = dir.join(name);
-    let mut cmd = Command::new("ffmpeg");
-    for f in freqs {
-        cmd.args(["-f", "lavfi", "-i"]).arg(format!("sine=f={f}:sample_rate={rate}:d=2"));
-    }
-    let inputs: String = (0..freqs.len()).map(|i| format!("[{i}]")).collect();
-    cmd.arg("-filter_complex").arg(format!("{inputs}amerge=inputs={}", freqs.len()));
-    ffmpeg(cmd.args(["-c:a", "pcm_s24le"]).arg(&path));
-    path
-}
-
-fn video(dir: &Path, size: &str) -> PathBuf {
-    let path = dir.join("video.mp4");
-    ffmpeg(
-        Command::new("ffmpeg")
-            .args(["-f", "lavfi", "-i"])
-            .arg(format!("testsrc2=s={size}:r=30:d=2"))
-            .args(["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"])
-            .arg(&path),
-    );
-    path
-}
+use common::{channel_samples, dominant, h264, job, magnitude, tones, tones_at};
 
 fn encode(job: &Job) -> Result<Report> {
     spatial360_engine::encode(job, &Ffmpeg, &Ffmpeg, &AtomicBool::new(false), |_| {})
-}
-
-fn job(dir: &Path, spatial: PathBuf, layout: Layout, video: PathBuf) -> Job {
-    Job {
-        target: Target::YouTube,
-        spatial,
-        layout: Some(layout),
-        head_locked: None,
-        video: Some(video),
-        stereo: StereoMode::Mono,
-        initial_view: InitialView::default(),
-        output: dir.join("out.mov"),
-    }
 }
 
 fn head_locked_top_bottom_job(dir: &Path) -> Job {
@@ -65,7 +18,7 @@ fn head_locked_top_bottom_job(dir: &Path) -> Job {
         dir,
         tones(dir, "hoa2.wav", &[100, 200, 300, 400, 500, 600, 700, 800, 900]),
         Layout::AmbiX2,
-        video(dir, "32x32"),
+        h264(dir, "32x32"),
     );
     job.head_locked = Some(tones(dir, "narration.wav", &[1000, 1100]));
     job.stereo = StereoMode::TopBottom;
@@ -77,7 +30,7 @@ fn head_locked_top_bottom_job(dir: &Path) -> Job {
 fn fuma_input_is_reordered_to_acn_with_w_raised_3_db() {
     let dir = tempfile::tempdir().unwrap();
     let fuma = tones(dir.path(), "fuma.wav", &[200, 400, 800, 1600]); // W X Y Z
-    let job = job(dir.path(), fuma, Layout::FuMa1, video(dir.path(), "64x32"));
+    let job = job(dir.path(), fuma, Layout::FuMa1, h264(dir.path(), "64x32"));
 
     encode(&job).unwrap();
 
@@ -102,7 +55,7 @@ fn second_order_input_keeps_its_first_four_channels_then_the_head_locked_pair() 
 fn fuma_second_order_input_keeps_w_x_y_z_reordered_to_acn() {
     let dir = tempfile::tempdir().unwrap();
     let fuma = tones(dir.path(), "fuma2.wav", &[100, 200, 300, 400, 500, 600, 700, 800, 900]); // W X Y Z R S T U V
-    let job = job(dir.path(), fuma, Layout::FuMa2, video(dir.path(), "64x32"));
+    let job = job(dir.path(), fuma, Layout::FuMa2, h264(dir.path(), "64x32"));
 
     encode(&job).unwrap();
 
@@ -112,7 +65,7 @@ fn fuma_second_order_input_keeps_w_x_y_z_reordered_to_acn() {
 #[test]
 fn inputs_at_other_rates_are_resampled_to_48_khz() {
     let dir = tempfile::tempdir().unwrap();
-    let mut job = job(dir.path(), tones_at(dir.path(), "foa.wav", &[200, 400, 800, 1600], 44_100), Layout::AmbiX1, video(dir.path(), "64x32"));
+    let mut job = job(dir.path(), tones_at(dir.path(), "foa.wav", &[200, 400, 800, 1600], 44_100), Layout::AmbiX1, h264(dir.path(), "64x32"));
     job.head_locked = Some(tones_at(dir.path(), "narration.wav", &[1000, 1100], 96_000));
 
     encode(&job).unwrap();
@@ -148,7 +101,7 @@ fn fuma_wav_target_writes_w_x_y_z_with_w_lowered_3_db() {
 fn audio_only_target_rejects_a_video() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
-    let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "64x32"));
+    let mut job = job(dir.path(), foa, Layout::AmbiX1, h264(dir.path(), "64x32"));
     job.target = Target::BFormat(Layout::AmbiX1);
     job.output = dir.path().join("out.wav");
 
@@ -181,7 +134,7 @@ fn head_locked_top_bottom_job_writes_metadata_ffprobe_understands() {
 fn layout_that_does_not_match_the_channel_count_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
-    let job = job(dir.path(), foa, Layout::AmbiX2, video(dir.path(), "64x32"));
+    let job = job(dir.path(), foa, Layout::AmbiX2, h264(dir.path(), "64x32"));
 
     let Err(Error::Invalid(issues)) = encode(&job) else { panic!("expected an invalid job") };
 
@@ -193,7 +146,7 @@ fn layout_that_does_not_match_the_channel_count_is_rejected() {
 fn output_that_points_at_an_input_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
-    let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "64x32"));
+    let mut job = job(dir.path(), foa, Layout::AmbiX1, h264(dir.path(), "64x32"));
     job.output = job.spatial.with_extension("MOV");
     std::fs::copy(job.video.as_ref().unwrap(), &job.output).unwrap();
     job.video = Some(job.output.clone());
@@ -207,7 +160,7 @@ fn output_that_points_at_an_input_is_rejected() {
 fn output_whose_partial_file_is_an_input_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
-    let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "64x32"));
+    let mut job = job(dir.path(), foa, Layout::AmbiX1, h264(dir.path(), "64x32"));
     let take = dir.path().join("take.partial.mov");
     std::fs::rename(job.video.as_ref().unwrap(), &take).unwrap();
     job.video = Some(take.clone());
@@ -223,7 +176,7 @@ fn output_whose_partial_file_is_an_input_is_rejected() {
 fn a_48_khz_ambix_input_reaches_the_mov_bit_for_bit() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
-    let job = job(dir.path(), foa.clone(), Layout::AmbiX1, video(dir.path(), "64x32"));
+    let job = job(dir.path(), foa.clone(), Layout::AmbiX1, h264(dir.path(), "64x32"));
 
     encode(&job).unwrap();
 
@@ -232,10 +185,22 @@ fn a_48_khz_ambix_input_reaches_the_mov_bit_for_bit() {
 }
 
 #[test]
+fn cancelling_an_encode_that_ffmpeg_reads_from_the_file_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
+    let job = job(dir.path(), foa, Layout::AmbiX1, h264(dir.path(), "64x32"));
+
+    let result = spatial360_engine::encode(&job, &Ffmpeg, &Ffmpeg, &AtomicBool::new(true), |_| {});
+
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert!(!job.output.exists() && !job.partial_output().exists());
+}
+
+#[test]
 fn encoding_the_same_job_twice_gives_identical_files() {
     let dir = tempfile::tempdir().unwrap();
     let foa = tones(dir.path(), "foa.wav", &[200, 400, 800, 1600]);
-    let mut job = job(dir.path(), foa, Layout::AmbiX1, video(dir.path(), "64x32"));
+    let mut job = job(dir.path(), foa, Layout::AmbiX1, h264(dir.path(), "64x32"));
 
     encode(&job).unwrap();
     let first = std::fs::read(&job.output).unwrap();
@@ -254,7 +219,7 @@ fn dropped_files_are_placed_by_content_and_extras_are_reported() {
     let five = tones(dir.path(), "mix.wav", &[100, 200, 300, 400, 500]);
     let notes = dir.path().join("notes.txt");
     std::fs::write(&notes, "take 3").unwrap();
-    let video = video(dir.path(), "64x32");
+    let video = h264(dir.path(), "64x32");
 
     let sorted = sort_inputs(&Ffmpeg, &[first_stereo.clone(), video.clone(), spatial.clone(), five.clone(), second_stereo.clone(), notes.clone()]);
 

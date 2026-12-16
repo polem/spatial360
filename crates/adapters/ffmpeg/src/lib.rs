@@ -26,10 +26,8 @@ impl Source for Ffmpeg {
 
     fn audio(&self, path: &Path) -> Result<Box<dyn AudioIn>> {
         let audio = probe::probe(path)?.audio.ok_or_else(|| Error::Unsupported("no audio stream".into()))?;
-        let (Some(channels), Some(rate)) = (audio.channels, audio.sample_rate) else {
-            return Err(Error::Unsupported("audio stream without channel count or sample rate".into()));
-        };
-        Ok(Box::new(pipe::Decoder::spawn(&decode_args(path, Path::new("pipe:1")), channels as usize, rate)?))
+        let (channels, rate) = audio.channels_and_rate()?;
+        Ok(Box::new(pipe::Decoder::spawn(&decode_args(path, Path::new("pipe:1")), channels, rate)?))
     }
 }
 
@@ -44,7 +42,7 @@ impl Sink for Ffmpeg {
             Some(file) => probe::probe(file)?.audio.is_some_and(|a| a.codec.as_deref() == Some("pcm_s24le")) && mux.rate == SAMPLE_RATE,
             None => false,
         };
-        Ok(Box::new(pipe::Muxer::spawn(&mux_args(mux, mux.audio.unwrap_or(Path::new("pipe:0")), copy))?))
+        Ok(Box::new(pipe::Muxer::spawn(&mux_args(mux, mux.audio.unwrap_or(Path::new("pipe:0")), copy), mux.audio.is_some())?))
     }
 }
 
@@ -66,14 +64,17 @@ pub fn to_wav_args(input: &Path, output: &Path) -> Vec<OsString> {
     args
 }
 
-/// ffmpeg arguments that write `mux` from raw 24-bit little-endian PCM read at `audio`.
+/// ffmpeg arguments that write `mux` from raw 24-bit little-endian PCM read at `audio`, or from `mux.audio`
+/// with progress on stdout.
 /// `copy` keeps the audio stream as it is, for a file that is already 48 kHz 24-bit PCM.
 pub fn mux_args(mux: &Mux, audio: &Path, copy: bool) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"].map(OsString::from).into();
     if let Some(video) = mux.video {
         args.extend(["-i".into(), video.into()]);
     }
-    if mux.audio.is_none() {
+    if mux.audio.is_some() {
+        args.extend(["-nostats", "-progress", "pipe:1"].map(OsString::from));
+    } else {
         let (rate, layout) = (mux.rate.to_string(), format!("{}c", mux.channels));
         args.extend(["-f", "s24le", "-ar", &rate, "-ch_layout", &layout].map(OsString::from));
     }

@@ -165,11 +165,9 @@ impl Decoder {
     pub fn open(path: &Path) -> Result<Self> {
         let asset = asset(path)?;
         let track = first_track(&asset, unsafe { AVMediaTypeAudio }).ok_or_else(|| Error::Unsupported("no audio stream".into()))?;
-        let Stream { channels: Some(channels), sample_rate: Some(rate), .. } = audio_stream(&track) else {
-            return Err(Error::Unsupported("audio stream without channel count or sample rate".into()));
-        };
+        let (channels, rate) = audio_stream(&track).channels_and_rate()?;
         let (reader, output) = reader(&asset, &track, Some(&f32_settings()))?;
-        Ok(Self { reader, output, channels: channels as usize, rate })
+        Ok(Self { reader, output, channels, rate })
     }
 }
 

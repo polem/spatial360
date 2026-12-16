@@ -62,8 +62,8 @@ pub struct Check {
     pub duration: Option<f64>,
     /// Of the video, in `Stream::codec`'s vocabulary.
     pub video_codec: Option<String>,
-    /// The MOV's audio is the spatial file's as is, 4-channel ambiX with nothing added, at any rate.
-    pub passthrough: bool,
+    /// The spatial file's rate when the MOV's audio is that file as is: first-order ambiX with nothing added.
+    pub passthrough: Option<u32>,
 }
 
 impl Check {
@@ -101,7 +101,7 @@ impl Job {
 
 /// Validates a job from its probed inputs; `overwrites_input` says the output is one of `Job::inputs`.
 pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, video: Option<&Media>, overwrites_input: bool) -> Check {
-    let layout = job.layout.or_else(|| spatial.audio.as_ref()?.channels.and_then(Layout::detect));
+    let layout = job.layout.or_else(|| spatial.layout());
     let issues = validate(job, layout, spatial, head_locked, video, overwrites_input);
     let resampled = [Some(spatial), head_locked.filter(|_| job.target.has_video())]
         .into_iter()
@@ -112,10 +112,9 @@ pub fn check_media(job: &Job, spatial: &Media, head_locked: Option<&Media>, vide
         None => spatial.audio.as_ref().and_then(|s| s.duration),
     };
     let video_codec = video.and_then(|v| v.video.as_ref()?.codec.clone());
-    let passthrough = job.target == Target::YouTube
-        && job.head_locked.is_none()
-        && layout == Some(Layout::AmbiX1)
-        && spatial.audio.as_ref().is_some_and(|a| a.channels == Some(4));
+    let passthrough = (job.target == Target::YouTube && job.head_locked.is_none() && layout == Some(Layout::AmbiX1))
+        .then(|| spatial.audio.as_ref()?.sample_rate)
+        .flatten();
     Check { layout, resampled, issues, duration, video_codec, passthrough }
 }
 

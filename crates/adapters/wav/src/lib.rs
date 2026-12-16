@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use spatial360_domain::{AudioIn, AudioOut, Container, Error, Media, Mux, Result, SAMPLE_RATE, Sink, Source, Stream};
+use spatial360_domain::{AudioIn, AudioOut, Container, Error, Media, Mux, Result, SAMPLE_RATE, Sink, Source, Stream, has_extension};
 
 const READS: [&str; 4] = ["wav", "wave", "bwf", "rf64"];
 
@@ -19,7 +19,7 @@ pub struct Wav;
 
 impl Source for Wav {
     fn supports(&self, path: &Path) -> bool {
-        path.extension().and_then(|e| e.to_str()).is_some_and(|e| READS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+        has_extension(path, &READS)
     }
 
     fn probe(&self, path: &Path) -> Result<Media> {
@@ -37,9 +37,6 @@ impl Sink for Wav {
     }
 
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>> {
-        if mux.container != Container::Wav {
-            return Err(Error::Unsupported("the WAV sink writes WAV files only".into()));
-        }
         let mut file = BufWriter::with_capacity(IO_BUFFER, File::create(mux.output)?);
         file.write_all(&header(mux.channels, 0))?;
         Ok(Box::new(Writer { file, channels: mux.channels, data_len: 0 }))
@@ -264,7 +261,7 @@ impl AudioOut for Writer {
         Ok(())
     }
 
-    fn finish(mut self: Box<Self>) -> Result<()> {
+    fn finish(mut self: Box<Self>, _: &mut dyn FnMut(f64) -> bool) -> Result<()> {
         if self.data_len % 2 == 1 {
             self.file.write_all(&[0])?;
         }

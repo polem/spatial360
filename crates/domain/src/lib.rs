@@ -12,7 +12,7 @@ mod validate;
 
 pub use binaural::{Binaural, PREVIEW_CHANNELS};
 pub use dsp::{Converter, pack_s24};
-pub use ports::{AudioIn, AudioOut, Backend, Container, Mux, Prefer, Sink, Source};
+pub use ports::{AudioIn, AudioOut, BUILD, Backend, Container, Mux, Prefer, Sink, Source, has_extension};
 pub use encode::{Check, Job, Progress, Report, SAMPLE_RATE, check_media, verify_media};
 pub use isobmff::{Inspection, inspect_from, plan_injection};
 pub use layout::{LAYOUTS, Layout};

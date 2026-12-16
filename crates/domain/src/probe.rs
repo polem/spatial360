@@ -1,3 +1,5 @@
+use crate::{Error, Layout, Result};
+
 /// What a source reads from a file before anything is decoded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Media {
@@ -15,6 +17,22 @@ pub struct Stream {
     pub duration: Option<f64>,
     /// In ffprobe's `codec_name` vocabulary: `h264`, `hevc`, `prores`, `pcm_s24le`…
     pub codec: Option<String>,
+}
+
+impl Stream {
+    pub fn channels_and_rate(&self) -> Result<(usize, u32)> {
+        match (self.channels, self.sample_rate) {
+            (Some(channels), Some(rate)) => Ok((channels as usize, rate)),
+            _ => Err(Error::Unsupported("audio stream without channel count or sample rate".into())),
+        }
+    }
+}
+
+impl Media {
+    /// Detected from the audio's channel count.
+    pub fn layout(&self) -> Option<Layout> {
+        Layout::detect(self.audio.as_ref()?.channels?)
+    }
 }
 
 fn clock(seconds: f64) -> String {

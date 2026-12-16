@@ -15,8 +15,15 @@ pub trait AudioIn: Send {
 /// Interleaved 24-bit little-endian PCM, as `pack_s24` makes it.
 pub trait AudioOut {
     fn write(&mut self, pcm: &[u8]) -> Result<()>;
-    /// Completes the file; dropping an `AudioOut` without finishing abandons it.
-    fn finish(self: Box<Self>) -> Result<()>;
+    /// Completes the file; dropping an `AudioOut` without finishing abandons it. A sink that reads its audio
+    /// itself reports the seconds written to `progress`, and abandons the file with `Error::Cancelled` when it
+    /// returns false.
+    fn finish(self: Box<Self>, progress: &mut dyn FnMut(f64) -> bool) -> Result<()>;
+}
+
+/// Whether `path` ends in one of `extensions`, case ignored.
+pub fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 pub trait Source: Sync {
@@ -55,6 +62,9 @@ pub trait Sink: Sync {
 
 /// A source and sink in one, as a dynamically loaded adapter hands it over.
 pub trait Backend: Source + Sink {}
+
+/// Identifies this build of the domain; both sides of a dynamically loaded adapter must agree on it.
+pub const BUILD: &str = env!("SPATIAL360_BUILD");
 
 impl<T: Source + Sink> Backend for T {}
 

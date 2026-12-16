@@ -9,7 +9,7 @@ use std::path::Path;
 
 use objc2::rc::Retained;
 use objc2_foundation::{NSError, NSURL};
-use spatial360_domain::{AudioIn, AudioOut, Backend, Container, Error, Media, Mux, Result, SAMPLE_RATE, Sink, Source};
+use spatial360_domain::{AudioIn, AudioOut, BUILD, Backend, Container, Error, Media, Mux, Result, SAMPLE_RATE, Sink, Source, has_extension};
 
 // AVURLAsset picks the format from the extension and opens no track in a .wave, .bwf or .rf64 file.
 const READS: [&str; 8] = ["wav", "aif", "aiff", "caf", "mov", "mp4", "m4v", "m4a"];
@@ -53,19 +53,15 @@ impl Sink for AvFoundation {
 
 static BACKEND: &dyn Backend = &AvFoundation;
 
-/// The backend for `spatial360-avf-loader`, or null when `version` (a C string) is not this build's: the two
-/// sides share Rust types, so they must come from the same build.
+/// The backend for `spatial360-avf-loader`, or null when `build` (a C string) is not this build's
+/// `spatial360_domain::BUILD`: the two sides share Rust types.
 ///
 /// # Safety
-/// `version` points to a NUL-terminated string.
+/// `build` points to a NUL-terminated string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn spatial360_avf_backend(version: *const std::ffi::c_char) -> *const &'static dyn Backend {
-    let version = unsafe { std::ffi::CStr::from_ptr(version) };
-    if version.to_bytes() == env!("CARGO_PKG_VERSION").as_bytes() { &BACKEND } else { std::ptr::null() }
-}
-
-fn has_extension(path: &Path, extensions: &[&str]) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
+pub unsafe extern "C" fn spatial360_avf_backend(build: *const std::ffi::c_char) -> *const &'static dyn Backend {
+    let build = unsafe { std::ffi::CStr::from_ptr(build) };
+    if build.to_bytes() == BUILD.as_bytes() { &BACKEND } else { std::ptr::null() }
 }
 
 fn url(path: &Path) -> Result<Retained<NSURL>> {

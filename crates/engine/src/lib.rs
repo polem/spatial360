@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 use spatial360_domain::{
-    AudioIn, Check, Converter, Error, InitialView, Inspection, Job, Layout, Mux, Progress, Report, Result, SAMPLE_RATE, Sink, Sorted, Source,
+    AudioIn, AudioOut, Check, Converter, Error, InitialView, Inspection, Job, Layout, Mux, Progress, Report, Result, Sink, Sorted, Source,
     StereoMode, check_media, inspect_from, plan_injection, sort_probed, summary, pack_s24, verify_media,
 };
 
@@ -20,7 +20,11 @@ pub fn describe(source: &dyn Source, path: &Path) -> Result<String> {
 
 /// Places dropped files by content; see `sort_probed`.
 pub fn sort_inputs(source: &dyn Source, paths: &[PathBuf]) -> Sorted {
-    sort_probed(paths.iter().map(|path| (path.clone(), source.probe(path).ok())))
+    let probes: Vec<_> = std::thread::scope(|scope| {
+        let probes: Vec<_> = paths.iter().map(|path| scope.spawn(move || source.probe(path).ok())).collect();
+        probes.into_iter().map(|probe| probe.join().expect("probe thread panicked")).collect()
+    });
+    sort_probed(paths.iter().cloned().zip(probes))
 }
 
 /// Probes and validates the job without writing anything.
@@ -42,11 +46,7 @@ pub fn check(job: &Job, source: &dyn Source) -> Result<Check> {
 pub fn preview(source: &dyn Source, spatial: &Path, layout: Option<Layout>, head_locked: Option<&Path>, rate: u32) -> Result<Converter> {
     let layout = match layout {
         Some(layout) => layout,
-        None => source
-            .probe(spatial)?
-            .audio
-            .and_then(|audio| Layout::detect(audio.channels?))
-            .ok_or_else(|| Error::Unsupported("spatial audio needs 4, 9 or 16 channels".into()))?,
+        None => source.probe(spatial)?.layout().ok_or_else(|| Error::Unsupported("spatial audio needs 4, 9 or 16 channels".into()))?,
     };
     Converter::preview(layout, source.audio(spatial)?, head_locked.map(|h| source.audio(h)).transpose()?, rate)
 }
@@ -92,27 +92,26 @@ fn write(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(Progress),
 ) -> Result<()> {
+    let base = job.mux(output, check.video_codec.as_deref());
+    let duration = check.duration.filter(|d| *d > 0.0);
     // A sink that reads the spatial file itself skips decoding it here, as the single ffmpeg did before.
-    if check.passthrough {
-        let rate = source.probe(&job.spatial)?.audio.and_then(|a| a.sample_rate).unwrap_or(SAMPLE_RATE);
-        let passthrough = Mux { audio: Some(&job.spatial), rate, ..job.mux(output, check.video_codec.as_deref()) };
+    if let Some(rate) = check.passthrough {
+        let passthrough = Mux { audio: Some(&job.spatial), rate, ..base };
         if sink.supports(&passthrough) {
-            remove_stale(output)?;
-            return sink.open(&passthrough)?.finish();
+            return finish(sink.open(&passthrough)?, duration, cancel, on_progress);
         }
     }
-    let (spatial, head_locked) = (source.audio(&job.spatial)?, job.head_locked.as_deref().map(|path| source.audio(path)).transpose()?);
+    let (spatial, mut head_locked) = (source.audio(&job.spatial)?, job.head_locked.as_deref().map(|path| source.audio(path)).transpose()?);
     // A sink that resamples while it muxes (ffmpeg) gets the inputs' own rate, as the single ffmpeg did before.
     let input_rate = spatial.rate();
-    let at_input_rate = Mux { rate: input_rate, ..job.mux(output, check.video_codec.as_deref()) };
+    let at_input_rate = Mux { rate: input_rate, ..base };
     let same_rate = head_locked.as_ref().is_none_or(|h| h.rate() == input_rate);
-    let mux = if same_rate && sink.supports(&at_input_rate) { at_input_rate } else { job.mux(output, check.video_codec.as_deref()) };
+    let mux = if same_rate && sink.supports(&at_input_rate) { at_input_rate } else { base };
     // Resampling here dominates: two threads share the spatial channels then.
-    let bounds: &[usize] = if mux.rate != input_rate { &[0, 2, 4] } else { &[0, 4] };
-    let parts: Vec<Range<usize>> = bounds.windows(2).map(|w| w[0]..w[1]).collect();
+    #[allow(clippy::single_range_in_vec_init)]
+    let parts: &[Range<usize>] = if mux.rate != input_rate { &[0..2, 2..4] } else { &[0..4] };
     // A single part reads its inputs on its own thread already; several share one decoded spatial stream.
     let mut spatial = if parts.len() == 1 { vec![spatial] } else { fan_out(spatial, parts.len()) }.into_iter();
-    let mut head_locked = head_locked;
     let last = parts.len() - 1;
     let converters = parts
         .iter()
@@ -123,9 +122,8 @@ fn write(
         })
         .collect::<Result<Vec<_>>>()?;
     let widths: Vec<usize> = parts.iter().enumerate().map(|(i, r)| r.len() + if i == last && job.head_locked.is_some() { 2 } else { 0 }).collect();
-    remove_stale(output)?;
     let mut out = sink.open(&mux)?;
-    let total = check.duration.map(|d| d * f64::from(mux.rate)).filter(|t| *t > 0.0);
+    let total = duration.map(|d| d * f64::from(mux.rate));
     // Conversion runs on its own threads so that it overlaps reading and writing, as ffmpeg's threads did.
     std::thread::scope(|scope| {
         let parts: Vec<Receiver<Result<Vec<f32>>>> = converters
@@ -172,7 +170,7 @@ fn write(
             } else {
                 frames.clear();
                 let [a, b] = &pending[..] else { unreachable!("one or two parts") };
-                for (a, b) in a.chunks_exact(widths[0]).zip(b.chunks_exact(widths[1])).take(ready) {
+                for (a, b) in a.chunks_exact(widths[0]).zip(b.chunks_exact(widths[1])) {
                     frames.extend_from_slice(a);
                     frames.extend_from_slice(b);
                 }
@@ -188,15 +186,16 @@ fn write(
             }
         }
     })?;
-    out.finish()
+    finish(out, duration, cancel, on_progress)
 }
 
-/// A sink writes a new file: a partial left by an earlier run would stop AVAssetWriter.
-fn remove_stale(output: &Path) -> Result<()> {
-    match std::fs::remove_file(output) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
+fn finish(out: Box<dyn AudioOut>, duration: Option<f64>, cancel: &AtomicBool, on_progress: &mut impl FnMut(Progress)) -> Result<()> {
+    out.finish(&mut |seconds| {
+        if let Some(duration) = duration {
+            on_progress(Progress::Mux((seconds / duration).min(1.0)));
+        }
+        !cancel.load(Ordering::Relaxed)
+    })
 }
 
 /// Chunks queued between pipeline threads: enough to ride out a slow read or write, little memory.
