@@ -151,7 +151,8 @@ crates/
                      convert, write, inject, verify
   adapters/wav/      Source and Sink for WAV, BWF and RF64, in process
   adapters/ffmpeg/   Source and Sink over the ffmpeg and ffprobe processes
-  adapters/avf/      Source and Sink over AVFoundation (macOS)
+  adapters/avf/      Source and Sink over AVFoundation (macOS), built as a dylib
+  adapters/avf-loader/  opens that dylib the first time AVFoundation is needed
   cli/ app/ web/     wire the adapters to the domain
 ```
 
@@ -161,14 +162,18 @@ crates/
   through both in chunks, so long HOA recordings never sit in memory.
 - **Domain:** converts the layout, reduces HOA to FOA, rotates the sound field
   and resamples to 48 kHz (`rubato`) on f32 buffers, so a `Sink` only gets
-  ambiX PCM. Box injection stays in the domain and is the same for every `Sink`.
+  ambiX PCM. A sink that resamples itself (ffmpeg's `aresample`) gets the
+  input rate instead, and a 48 kHz ambiX input that needs no conversion goes
+  to the sink as a file, copied when it is already 24-bit. Box injection stays
+  in the domain and is the same for every `Sink`.
 - **No extra process:** WAV inputs are read and WAV outputs written in
   process, so an encode never decodes in one process and muxes in another:
   a MOV runs one ffmpeg (none with AVFoundation), a WAV target none. Only a
   spatial or head-locked input that is not WAV is decoded by ffmpeg.
 - **Choice:** each adapter declares the jobs it can do (`Source::supports` by
   path, `Sink::supports` by `Mux`), decided before running; the backend is
-  `Prefer(Wav, Prefer(native, ffmpeg))`: the first adapter that covers the job
+  `Prefer(Wav, Prefer(ffmpeg, native))`, ffmpeg first because it muxes and
+  resamples in the one process it already runs: the first adapter that covers the job
   runs it, and a source that claims a file it then cannot open falls back to
   the next. The CLI's `--backend auto|ffmpeg|native` picks what follows `Wav`
   for debugging. The web app reads WAV bytes in wasm (ffmpeg.wasm converts
@@ -181,9 +186,11 @@ crates/
   and muxes 4 or 6 ch PCM into MOV over an H.264, HEVC or ProRes video from a
   `.mov`/`.mp4`/`.m4v` (§9); preview frames (not DNxHR) come with M4. ffmpeg keeps AAC
   (Apple's encoder only labels 4 channels as quad), MP4, Matroska and whatever
-  AVFoundation cannot open. The `-no-ffmpeg` DMG becomes the default: features
-  that need ffmpeg show "Needs ffmpeg" with Locate…; the DMG bundling ffmpeg
-  stays. Windows and Linux stay on ffmpeg only: Media Foundation has no
+  AVFoundation cannot open. The `-no-ffmpeg` DMG runs on AVFoundation: features
+  that need ffmpeg show "Needs ffmpeg" with Locate…. AVFoundation lives in
+  `libspatial360_avf.dylib` (next to the binary, or in `Contents/Frameworks`),
+  opened only when ffmpeg is missing or cannot read a file: linking the
+  frameworks costs every launch about 0.6 MB even when ffmpeg does the work. Windows and Linux stay on ffmpeg only: Media Foundation has no
   4-channel AAC, no MOV sink and caps HEVC decoding at 4096×2304; Linux has no
   media API besides GStreamer, which adds nothing over ffmpeg.
 - Progress counts the frames written; cancelling drops the sink, which stops

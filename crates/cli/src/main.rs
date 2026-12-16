@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::Context as _;
 use clap::{Parser, Subcommand, ValueEnum};
 #[cfg(target_os = "macos")]
-use spatial360_avf::AvFoundation;
+use spatial360_avf_loader::AvFoundation;
 use spatial360_domain::{InitialView, Job, Layout, Prefer, Sink, Source, StereoMode, Target};
 use spatial360_engine::{encode, inspect};
 use spatial360_ffmpeg::{Ffmpeg, set_tool_dir};

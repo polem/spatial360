@@ -15,7 +15,7 @@ use spatial360_domain::{
     format_size,
 };
 #[cfg(target_os = "macos")]
-use spatial360_avf::AvFoundation;
+use spatial360_avf_loader::AvFoundation;
 use spatial360_engine::{check, describe, encode, sort_inputs};
 use spatial360_domain::Prefer;
 use spatial360_ffmpeg::{Ffmpeg, set_tool_dir, tool_dir};

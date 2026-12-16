@@ -53,6 +53,11 @@ pub trait Sink: Sync {
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>>;
 }
 
+/// A source and sink in one, as a dynamically loaded adapter hands it over.
+pub trait Backend: Source + Sink {}
+
+impl<T: Source + Sink> Backend for T {}
+
 /// `A` for what it supports, `B` for the rest. A source `A` claims but cannot open falls back to `B`.
 pub struct Prefer<A, B>(pub A, pub B);
 

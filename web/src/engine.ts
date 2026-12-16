@@ -159,7 +159,7 @@ export async function encode(job: JobSpec, layout: string, onProgress: (fraction
   const chunks: Uint8Array<ArrayBuffer>[] = []
   let header: Uint8Array | undefined
   try {
-    for (let chunk = renderer.next(); chunk; chunk = renderer.next()) {
+    for (let chunk = renderer.pcm(); chunk; chunk = renderer.pcm()) {
       chunks.push(chunk as Uint8Array<ArrayBuffer>)
       onProgress(renderer.progress() * share)
       await new Promise((resolve) => setTimeout(resolve))

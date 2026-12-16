@@ -4,6 +4,10 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+# cdylib: spatial360-avf-loader opens it only when AVFoundation is needed, so nothing else links the frameworks.
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [dependencies]
 spatial360-domain = { path = "../../domain" }
 

@@ -179,7 +179,7 @@ impl Renderer {
     }
 
     /// The next PCM, or `undefined` once everything is converted.
-    pub fn next(&mut self) -> JsResult<Option<Vec<u8>>> {
+    pub fn pcm(&mut self) -> JsResult<Option<Vec<u8>>> {
         let mut pcm = Vec::new();
         while self.frames.len() < SAMPLE_RATE as usize * self.channels && self.converter.next(&mut self.frames)? {}
         if self.frames.is_empty() {

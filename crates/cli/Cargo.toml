@@ -13,4 +13,4 @@ clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-spatial360-avf = { path = "../adapters/avf" }
+spatial360-avf-loader = { path = "../adapters/avf-loader" }

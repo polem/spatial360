@@ -102,6 +102,9 @@ cargo run -p spatial360 -- --help    # CLI
 cargo test -p spatial360-domain -p spatial360-engine  # engine tests run ffmpeg
 ```
 
+- **macOS without ffmpeg:** `cargo build -p spatial360-avf` (same profile)
+  puts `libspatial360_avf.dylib` next to the binaries; the AVFoundation backend
+  is not found without it.
 - **Linux build dependencies:** see the apt list in
   `.github/workflows/release.yml`.
 - **Profiles:** `--release` builds fast for day-to-day work; the packaging
