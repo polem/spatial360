@@ -21,9 +21,9 @@ use spatial360_domain::Prefer;
 use spatial360_ffmpeg::{Ffmpeg, set_tool_dir, tool_dir};
 use spatial360_wav::Wav;
 
-/// WAV in process, then AVFoundation for the jobs it covers, ffmpeg for the rest.
+/// WAV in process, then ffmpeg when it is installed, AVFoundation without it.
 #[cfg(target_os = "macos")]
-static BACKEND: Prefer<Wav, Prefer<AvFoundation, Ffmpeg>> = Prefer(Wav, Prefer(AvFoundation, Ffmpeg));
+static BACKEND: Prefer<Wav, Prefer<Ffmpeg, AvFoundation>> = Prefer(Wav, Prefer(Ffmpeg, AvFoundation));
 #[cfg(not(target_os = "macos"))]
 static BACKEND: Prefer<Wav, Ffmpeg> = Prefer(Wav, Ffmpeg);
 

@@ -8,8 +8,11 @@ use spatial360_domain::{AudioIn, AudioOut, Container, Error, Media, Mux, Result,
 
 const READS: [&str; 4] = ["wav", "wave", "bwf", "rf64"];
 
-/// Frames per read.
-const CHUNK: usize = 4096;
+/// Frames decoded per read.
+const FRAMES: usize = 4096;
+
+/// Bytes per system call: large file reads and writes, while decoded chunks stay small.
+const IO_BUFFER: usize = 192 * 1024;
 
 /// Reads PCM and float WAV, BWF and RF64; writes 24-bit WAV that turns into RF64 past 4 GiB.
 pub struct Wav;
@@ -24,7 +27,7 @@ impl Source for Wav {
     }
 
     fn audio(&self, path: &Path) -> Result<Box<dyn AudioIn>> {
-        decoder(BufReader::new(File::open(path)?))
+        decoder(BufReader::with_capacity(IO_BUFFER, File::open(path)?))
     }
 }
 
@@ -37,7 +40,7 @@ impl Sink for Wav {
         if mux.container != Container::Wav {
             return Err(Error::Unsupported("the WAV sink writes WAV files only".into()));
         }
-        let mut file = BufWriter::new(File::create(mux.output)?);
+        let mut file = BufWriter::with_capacity(IO_BUFFER, File::create(mux.output)?);
         file.write_all(&header(mux.channels, 0))?;
         Ok(Box::new(Writer { file, channels: mux.channels, data_len: 0 }))
     }
@@ -59,7 +62,7 @@ pub fn media(mut input: impl Read + Seek) -> Result<Media> {
 /// Decodes the WAV that `input` holds, a chunk per read.
 pub fn decoder<R: Read + Seek + Send + 'static>(mut input: R) -> Result<Box<dyn AudioIn>> {
     let format = Format::read_seekable(&mut input)?;
-    Ok(Box::new(Reader { left: format.data_len, bytes: vec![0; CHUNK * format.frame_len()], format, input }))
+    Ok(Box::new(Reader { left: format.data_len, bytes: vec![0; FRAMES * format.frame_len()], format, input }))
 }
 
 fn unsupported(what: &str) -> Error {

@@ -17,7 +17,7 @@ pub struct Ffmpeg;
 
 impl Source for Ffmpeg {
     fn supports(&self, _: &Path) -> bool {
-        true
+        tool_dir().is_some()
     }
 
     fn probe(&self, path: &Path) -> Result<Media> {
@@ -35,7 +35,7 @@ impl Source for Ffmpeg {
 
 impl Sink for Ffmpeg {
     fn supports(&self, _: &Mux) -> bool {
-        true
+        tool_dir().is_some()
     }
 
     fn open(&self, mux: &Mux) -> Result<Box<dyn AudioOut>> {

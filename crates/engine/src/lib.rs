@@ -4,9 +4,12 @@ use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, sync_channel};
 
 use spatial360_domain::{
-    Check, Converter, Error, InitialView, Inspection, Job, Layout, Progress, Report, Result, SAMPLE_RATE, Sink, Sorted, Source,
+    AudioIn, Check, Converter, Error, InitialView, Inspection, Job, Layout, Progress, Report, Result, SAMPLE_RATE, Sink, Sorted, Source,
     StereoMode, check_media, inspect_from, plan_injection, sort_probed, summary, pack_s24, verify_media,
 };
 
@@ -89,8 +92,21 @@ fn write(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(Progress),
 ) -> Result<()> {
-    let head_locked = job.head_locked.as_deref().map(|path| source.audio(path)).transpose()?;
-    let mut converter = Converter::for_job(job, layout, source.audio(&job.spatial)?, head_locked)?;
+    // Resampling dominates when an input is not at 48 kHz: two threads share the spatial channels then.
+    let bounds: &[usize] = if check.resampled { &[0, 2, 4] } else { &[0, 4] };
+    let parts: Vec<Range<usize>> = bounds.windows(2).map(|w| w[0]..w[1]).collect();
+    let mut spatial = fan_out(source.audio(&job.spatial)?, parts.len()).into_iter();
+    let mut head_locked = job.head_locked.as_deref().map(|path| source.audio(path).map(|h| fan_out(h, 1).remove(0))).transpose()?;
+    let last = parts.len() - 1;
+    let converters = parts
+        .iter()
+        .enumerate()
+        .map(|(i, range)| {
+            let head_locked = if i == last { head_locked.take() } else { None };
+            Converter::for_job_part(job, layout, range.clone(), spatial.next().expect("one input per part"), head_locked)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let widths: Vec<usize> = parts.iter().enumerate().map(|(i, r)| r.len() + if i == last && job.head_locked.is_some() { 2 } else { 0 }).collect();
     // A sink writes a new file: a partial left by an earlier run would stop AVAssetWriter.
     match std::fs::remove_file(output) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -98,21 +114,123 @@ fn write(
     }
     let mut out = sink.open(&job.mux(output, check.video_codec.as_deref()))?;
     let total = check.duration.map(|d| d * f64::from(SAMPLE_RATE)).filter(|t| *t > 0.0);
-    let (mut frames, mut pcm, mut written) = (Vec::new(), Vec::new(), 0usize);
-    while converter.next(&mut frames)? {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(Error::Cancelled);
+    // Conversion runs on its own threads so that it overlaps reading and writing, as ffmpeg's threads did.
+    std::thread::scope(|scope| {
+        let parts: Vec<Receiver<Result<Vec<f32>>>> = converters
+            .into_iter()
+            .map(|mut converter| {
+                let (send, frames) = sync_channel(DEPTH);
+                scope.spawn(move || {
+                    loop {
+                        let mut chunk = Vec::new();
+                        match converter.next(&mut chunk) {
+                            Ok(true) => {
+                                if send.send(Ok(chunk)).is_err() {
+                                    return;
+                                }
+                            }
+                            Ok(false) => return,
+                            Err(e) => return drop(send.send(Err(e))),
+                        }
+                    }
+                });
+                frames
+            })
+            .collect();
+        let (mut pending, mut frames, mut pcm, mut written) = (vec![Vec::new(); parts.len()], Vec::new(), Vec::new(), 0);
+        loop {
+            for (part, frames) in pending.iter_mut().zip(&parts) {
+                if part.is_empty()
+                    && let Ok(chunk) = frames.recv()
+                {
+                    part.extend(chunk?);
+                }
+            }
+            let ready = pending.iter().zip(&widths).map(|(p, w)| p.len() / w).min().unwrap_or_default();
+            if ready == 0 {
+                return Ok(());
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            pcm.clear();
+            if let [part] = &mut pending[..] {
+                pack_s24(part, &mut pcm);
+                part.clear();
+            } else {
+                frames.clear();
+                let [a, b] = &pending[..] else { unreachable!("one or two parts") };
+                for (a, b) in a.chunks_exact(widths[0]).zip(b.chunks_exact(widths[1])).take(ready) {
+                    frames.extend_from_slice(a);
+                    frames.extend_from_slice(b);
+                }
+                pack_s24(&frames, &mut pcm);
+                for (part, w) in pending.iter_mut().zip(&widths) {
+                    part.drain(..ready * w);
+                }
+            }
+            out.write(&pcm)?;
+            written += ready;
+            if let Some(total) = total {
+                on_progress(Progress::Mux((written as f64 / total).min(1.0)));
+            }
         }
-        pcm.clear();
-        pack_s24(&frames, &mut pcm);
-        out.write(&pcm)?;
-        written += frames.len() / job.channels();
-        frames.clear();
-        if let Some(total) = total {
-            on_progress(Progress::Mux((written as f64 / total).min(1.0)));
+    })?;
+    out.finish()
+}
+
+/// Chunks queued between pipeline threads: enough to ride out a slow read or write, little memory.
+const DEPTH: usize = 1;
+
+type Shared = std::result::Result<Arc<Vec<f32>>, Arc<Error>>;
+
+/// Decodes `input` ahead on its own thread and hands every chunk to each of `readers`, so reading
+/// overlaps converting and several converters can share one input.
+fn fan_out(mut input: Box<dyn AudioIn>, readers: usize) -> Vec<Box<dyn AudioIn>> {
+    let (channels, rate) = (input.channels(), input.rate());
+    let (sends, receivers): (Vec<_>, Vec<_>) = (0..readers).map(|_| sync_channel::<Shared>(DEPTH)).unzip();
+    std::thread::spawn(move || {
+        loop {
+            let mut chunk = Vec::new();
+            let shared = match input.read(&mut chunk) {
+                Ok(true) => Ok(Arc::new(chunk)),
+                Ok(false) => return,
+                Err(e) => Err(Arc::new(e)),
+            };
+            let failed = shared.is_err();
+            if sends.iter().map(|s| s.send(shared.clone())).any(|sent| sent.is_err()) || failed {
+                return;
+            }
+        }
+    });
+    receivers.into_iter().map(|chunks| Box::new(Prefetched { chunks, channels, rate }) as Box<dyn AudioIn>).collect()
+}
+
+struct Prefetched {
+    chunks: Receiver<Shared>,
+    channels: usize,
+    rate: u32,
+}
+
+impl AudioIn for Prefetched {
+    fn channels(&self) -> usize {
+        self.channels
+    }
+
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn read(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        match self.chunks.recv() {
+            Ok(Ok(chunk)) => {
+                out.extend_from_slice(&chunk);
+                Ok(true)
+            }
+            Ok(Err(e)) => Err(Arc::try_unwrap(e).unwrap_or_else(|e| Error::Unsupported(e.to_string()))),
+            Err(_) => Ok(false),
         }
     }
-    out.finish()
 }
 
 fn inject(path: &Path, stereo: StereoMode, view: InitialView, head_locked: bool) -> Result<()> {

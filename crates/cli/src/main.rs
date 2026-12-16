@@ -48,7 +48,7 @@ enum Command {
         /// Named after the inputs when omitted (<video>_360.mov, <spatial>_ambix.wav…)
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// WAV is always read and written in process; for the rest auto picks AVFoundation on macOS when it covers the job, else ffmpeg; native never runs ffmpeg
+        /// WAV is always read and written in process; for the rest auto uses ffmpeg when it is installed, else AVFoundation on macOS; native never runs ffmpeg
         #[arg(long, value_enum, default_value_t = Backend::Auto)]
         backend: Backend,
     },
@@ -70,7 +70,7 @@ fn both<T: Source + Sink>(backend: &'static T) -> (&'static dyn Source, &'static
 #[cfg(target_os = "macos")]
 fn backend(backend: Backend) -> anyhow::Result<(&'static dyn Source, &'static dyn Sink)> {
     Ok(match backend {
-        Backend::Auto => both(&Prefer(Wav, Prefer(AvFoundation, Ffmpeg))),
+        Backend::Auto => both(&Prefer(Wav, Prefer(Ffmpeg, AvFoundation))),
         Backend::Ffmpeg => both(&Prefer(Wav, Ffmpeg)),
         Backend::Native => both(&Prefer(Wav, AvFoundation)),
     })
