@@ -99,7 +99,7 @@ You need Rust (the version is pinned in `rust-toolchain.toml`), and `ffmpeg` and
 ```bash
 cargo run -p spatial360-app          # desktop app
 cargo run -p spatial360 -- --help    # CLI
-cargo test -p spatial360-domain -p spatial360-engine  # engine tests run ffmpeg
+cargo test -p spatial360-domain -p spatial360-engine -p spatial360-wav -p spatial360-ffmpeg  # engine tests run ffmpeg
 ```
 
 - **macOS without ffmpeg:** `cargo build -p spatial360-avf` (same profile)

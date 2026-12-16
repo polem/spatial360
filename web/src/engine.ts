@@ -170,6 +170,7 @@ export async function encode(job: JobSpec, layout: string, onProgress: (fraction
     renderer.free()
   }
   if (header) return new Blob([header as Uint8Array<ArrayBuffer>, ...chunks], { type: 'audio/wav' })
+  if (run !== generation) throw new Error('cancelled')
   const audio = `/audio-${next++}.s24`
   await ffmpeg.writeFile(audio, new Uint8Array(await new Blob(chunks).arrayBuffer()))
   chunks.length = 0
@@ -185,6 +186,7 @@ export async function encode(job: JobSpec, layout: string, onProgress: (fraction
     ffmpeg.off('progress', progress)
     await ffmpeg.deleteFile(audio).catch(() => {})
   }
+  if (run !== generation) throw new Error('cancelled')
   const probed = await probe(output)
   const bytes = (await ffmpeg.readFile(output)) as Uint8Array<ArrayBuffer>
   await ffmpeg.deleteFile(output)

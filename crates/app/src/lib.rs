@@ -27,6 +27,14 @@ static BACKEND: Prefer<Wav, Prefer<Ffmpeg, AvFoundation>> = Prefer(Wav, Prefer(F
 #[cfg(not(target_os = "macos"))]
 static BACKEND: Prefer<Wav, Ffmpeg> = Prefer(Wav, Ffmpeg);
 
+/// Whether video encodes work without ffmpeg.
+fn native_video() -> bool {
+    #[cfg(target_os = "macos")]
+    return spatial360_domain::Source::supports(&AvFoundation, Path::new("video.mov"));
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 actions!(spatial360, [Encode, Cancel, OpenFiles, LocateTools, CheckForUpdates, Quit]);
 
 mod illustration;
@@ -688,7 +696,7 @@ impl EncoderWindow {
     }
 
     fn render_tools_banner(&self, look: Look, palette: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if self.tool_dir.is_some() {
+        if self.tool_dir.is_some() || native_video() {
             return None;
         }
         Some(
@@ -701,7 +709,7 @@ impl EncoderWindow {
                 .bg(palette.card)
                 .child(titled(
                     "ffmpeg not found".into(),
-                    "Install ffmpeg, or locate the folder that holds ffmpeg and ffprobe.".into(),
+                    "Video and formats other than WAV need it: install ffmpeg, or locate the folder that holds ffmpeg and ffprobe.".into(),
                     palette.muted,
                     look,
                 ))
@@ -960,7 +968,6 @@ impl EncoderWindow {
                     .child(
                         Button::new("open-files")
                             .label("Choose Files…")
-                            .disabled(self.tool_dir.is_none())
                             .on_click(cx.listener(|this, _, _, cx| this.browse_files(cx))),
                     ),
             );

@@ -48,7 +48,7 @@ enum Command {
         /// Named after the inputs when omitted (<video>_360.mov, <spatial>_ambix.wav…)
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// WAV is always read and written in process; for the rest auto uses ffmpeg when it is installed, else AVFoundation on macOS; native never runs ffmpeg
+        /// WAV is read in process, and written in process unless ffmpeg resamples it; for the rest auto uses ffmpeg when it is installed, else AVFoundation on macOS; native never runs ffmpeg
         #[arg(long, value_enum, default_value_t = Backend::Auto)]
         backend: Backend,
     },

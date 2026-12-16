@@ -68,7 +68,7 @@ pub const BUILD: &str = env!("SPATIAL360_BUILD");
 
 impl<T: Source + Sink> Backend for T {}
 
-/// `A` for what it supports, `B` for the rest. A source `A` claims but cannot open falls back to `B`.
+/// `A` for what it supports, `B` for the rest. A source `A` claims but cannot open falls back to `B` when `B` supports it.
 pub struct Prefer<A, B>(pub A, pub B);
 
 impl<A: Source, B: Source> Source for Prefer<A, B> {
@@ -78,14 +78,14 @@ impl<A: Source, B: Source> Source for Prefer<A, B> {
 
     fn probe(&self, path: &Path) -> Result<Media> {
         match self.0.supports(path) {
-            true => self.0.probe(path).or_else(|_| self.1.probe(path)),
+            true => self.0.probe(path).or_else(|e| if self.1.supports(path) { self.1.probe(path) } else { Err(e) }),
             false => self.1.probe(path),
         }
     }
 
     fn audio(&self, path: &Path) -> Result<Box<dyn AudioIn>> {
         match self.0.supports(path) {
-            true => self.0.audio(path).or_else(|_| self.1.audio(path)),
+            true => self.0.audio(path).or_else(|e| if self.1.supports(path) { self.1.audio(path) } else { Err(e) }),
             false => self.1.audio(path),
         }
     }

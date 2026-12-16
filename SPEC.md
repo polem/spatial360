@@ -168,8 +168,9 @@ crates/
   in the domain and is the same for every `Sink`.
 - **No extra process:** WAV inputs are read and WAV outputs written in
   process, so an encode never decodes in one process and muxes in another:
-  a MOV runs one ffmpeg (none with AVFoundation), a WAV target none. Only a
-  spatial or head-locked input that is not WAV is decoded by ffmpeg.
+  a MOV runs one ffmpeg (none with AVFoundation), a WAV target none, or one
+  ffmpeg that resamples it when the input is not at 48 kHz. Only a spatial or
+  head-locked input that is not WAV is decoded by ffmpeg.
 - **Choice:** each adapter declares the jobs it can do (`Source::supports` by
   path, `Sink::supports` by `Mux`), decided before running; the backend is
   `Prefer(Wav, Prefer(ffmpeg, native))`, ffmpeg first because it muxes and
